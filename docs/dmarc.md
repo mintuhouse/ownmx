@@ -6,7 +6,11 @@ OwnMX summarizes aggregate feedback for a selected domain. It does not request f
 
 Each bar groups messages by the UTC date OwnMX received the report. Receivers can report on overlapping periods. The chart only includes dates with reports, so a gap doesn’t prove that mail stopped. Expand **Daily counts** for exact totals or open a report to check individual sources.
 
-To explore two weeks of fictional reports, run `npm run dev -- --sample` from the [local checkout](quickstart.md#try-the-local-demo) and open [DMARC](http://127.0.0.1:8787/#dmarc).
+[Watch the DMARC tour](https://mintuhouse.github.io/ownmx/#dmarc) or run `npm run dev -- --sample` from the [local checkout](quickstart.md#try-the-local-demo) and open [DMARC](http://127.0.0.1:8787/#dmarc).
+
+![Sample DMARC totals and a chart showing messages by report arrival](assets/dmarc.jpg)
+
+In this sample, 482 of 492 messages passed. Under **Received reports**, open the first report. Two messages from `203.0.113.4` failed both SPF and DKIM alignment. **Disposition** is `none`, so the receiver reported no DMARC action on those messages. A failed check alone doesn’t tell you whether a message reached the inbox.
 
 ## Setup
 

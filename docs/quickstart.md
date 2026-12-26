@@ -2,7 +2,7 @@
 
 Give people an address like `hello@example.com` and read the mail in your usual inbox. OwnMX forwards messages to you. When you reply, your mail app sends through the SMTP provider you choose.
 
-[Watch the two 30-second demos](https://mintuhouse.github.io/ownmx/#walkthroughs) or follow the steps below. To go straight to a new Worker, use the [Deploy to Cloudflare button](deploy.md).
+[Watch the four 30-second tours](https://mintuhouse.github.io/ownmx/#walkthroughs) or follow the steps below. To go straight to a new Worker, use the [Deploy to Cloudflare button](deploy.md).
 
 ## Try the local demo
 
@@ -18,9 +18,11 @@ npm run dev -- --discover
 2. Keep `hello` and the sample inbox. Choose **Activate email**. In **Setup**, look for **Managed by OwnMX** and expand **View records and migration plan**.
 3. Choose **Disconnect email** and confirm. Review the same domain again. The mail records should be **Empty**.
 
-Want to try a domain that already receives mail? Review `northpine.example`, choose **Connect domain**, and create `news` with the sample inbox. **Connect route** adds just that address. **Disconnect route** leaves the alias saved.
+Want to try a domain that already receives mail? [Watch how to add one alias](https://mintuhouse.github.io/ownmx/#route). Review `northpine.example`, choose **Connect domain**, and create `news` with the sample inbox. **Connect route** adds just that address. **Disconnect route** leaves the alias saved.
 
-Press Ctrl+C to stop the demo and discard the sample database.
+![The news alias and its Cloudflare route on the sample domain](assets/route.jpg)
+
+Press Ctrl+C to stop the demo and discard the sample database. To explore a domain with mail history, run `npm run dev -- --sample` and open [Aliases](http://127.0.0.1:8787/#aliases). Try [Ask OwnMX](architecture.md#dashboard-and-local-answers) or [read a DMARC report](dmarc.md#read-the-chart).
 
 ## Deploy on Cloudflare
 

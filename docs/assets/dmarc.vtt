@@ -1,0 +1,24 @@
+WEBVTT
+
+00:00:00.180 --> 00:00:04.679 line:4%
+Choose your domain and open DMARC
+under Monitoring.
+
+00:00:05.180 --> 00:00:09.599 line:4%
+Of 492 messages, 10 failed.
+
+00:00:10.180 --> 00:00:14.675 line:4%
+Each bar groups messages
+by the day reports arrived.
+
+00:00:15.180 --> 00:00:19.551 line:4%
+Expand Daily counts
+to see the exact numbers.
+
+00:00:20.180 --> 00:00:24.105 line:4%
+Open a report to find the source
+of those failures.
+
+00:00:25.113 --> 00:00:30.000 line:4%
+Here, both checks failed.
+Verify the sender before changing policy.

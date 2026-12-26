@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { hash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { test } from "node:test"
 
@@ -53,24 +54,59 @@ test("the public site links every guide and serves its local assets", () => {
   }
 })
 
-test("each narrated demo has English captions and written steps for all six scenes", () => {
-  assert.equal((home.match(/<figure /g) || []).length, 2)
-  for (const [figure] of home.matchAll(/<figure [\s\S]*?<\/figure>/g)) {
-    const source = /src="(assets\/\w+\.mp4)"/.exec(figure)?.[1]
-    assert.ok(source)
-    const movie = readFileSync(new URL("docs/" + source, root))
-    assert.equal(movie.toString("ascii", 4, 8), "ftyp")
-    assert.ok(movie.includes("moov") && movie.includes("mdat"))
-    assert.ok(movie.includes("soun") && movie.includes("mp4a"), source)
+function checkMovie(movie, id) {
+  assert.equal(movie.toString("ascii", 4, 8), "ftyp", id)
+  for (const box of ["moov", "mdat", "vide", "soun", "mp4a"]) {
+    assert.ok(movie.includes(box), id + " missing " + box)
+  }
+  // The MP4 movie header stores duration in ticks. Version 1 uses 64-bit times.
+  const header = movie.indexOf("mvhd")
+  assert.ok(header > 0, id)
+  const wide = movie[header + 4] === 1
+  const scale = movie.readUInt32BE(header + (wide ? 24 : 16))
+  const ticks = wide ? Number(movie.readBigUInt64BE(header + 28)) : movie.readUInt32BE(header + 20)
+  assert.ok(Math.abs(ticks / scale - 30) < 0.1, id + " should last 30 seconds")
+}
+
+test("four narrated demos have distinct posters, English captions and six steps each", () => {
+  const posters = { domain: "setup", route: "route", dmarc: "dmarc", ask: "ask" }
+  const seen = new Set()
+  function asset(file) {
+    const bytes = readFileSync(new URL("docs/assets/" + file, root))
+    const digest = hash("sha256", bytes)
+    assert.ok(!seen.has(digest), file + " duplicates another demo asset")
+    seen.add(digest)
+    return bytes
+  }
+  const tours = home.replaceAll(/\?v=\d+"/g, '"')
+  const figures = [...tours.matchAll(/<figure\b[^>]*\bid="([^"]+)"[^>]*>[\s\S]*?<\/figure>/g)]
+  assert.deepEqual(
+    figures.map(([, id]) => id),
+    Object.keys(posters),
+  )
+  const links = tours.match(/<a\b[^>]*\baria-controls="[^"]+"[^>]*>/g) ?? []
+  for (const [figure, id] of figures) {
+    const link = links.find((tag) => tag.includes(`aria-controls="${id}"`))
+    assert.ok(link?.includes(`href="#${id}"`), id)
+    const [, video, body] = /(<video\b[^>]*>)([\s\S]*?)<\/video>/.exec(figure) ?? []
+    assert.ok(video?.includes(`src="assets/${id}.mp4"`), id)
+    assert.ok(video.includes(`poster="assets/${posters[id]}.jpg"`), id)
+    assert.ok(body.includes(`href="assets/${id}.mp4"`), id)
+    assert.match(video, /\bcontrols\b/)
+    checkMovie(asset(id + ".mp4"), id)
+    const poster = asset(posters[id] + ".jpg")
+    assert.equal(poster.readUInt16BE(0), 0xffd8, id)
+    assert.equal(poster.readUInt16BE(poster.length - 2), 0xffd9, id)
     assert.match(figure, /<figcaption>[^<]*AI narration/)
-    assert.equal((figure.match(/<li>/g) || []).length, 6)
-    assert.match(figure, /controls/)
-    const captions = source.replace(/\.mp4$/, ".vtt")
-    const track = /<track\b[^>]*>/.exec(figure)?.[0]
-    assert.ok(track?.includes('src="' + captions + '"'))
+    const steps = [...figure.matchAll(/<li>([\s\S]*?)<\/li>/g)]
+    assert.equal(steps.length, 6, id)
+    for (const [, step] of steps) assert.ok(step.trim(), id)
+    const track = /<track\b[^>]*>/.exec(body)?.[0]
+    assert.ok(track?.includes(`src="assets/${id}.vtt"`), id)
     assert.match(track, /kind="captions"/)
     assert.match(track, /srclang="en"/)
-    const [header, ...cues] = read("docs/" + captions)
+    const [header, ...cues] = asset(id + ".vtt")
+      .toString("utf8")
       .trim()
       .split(/\r?\n\r?\n/)
     assert.equal(header, "WEBVTT")

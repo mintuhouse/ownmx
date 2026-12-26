@@ -21,7 +21,11 @@ CLI sessions carry no Cloudflare credentials. Separate [MCP grants](chatgpt.md) 
 
 The dashboard calculates activity totals from the events on screen. [DMARC reports](dmarc.md) use a separate 30-day window. Both read from the Worker and its D1 database. Chart.js runs in the browser when reports are available. No third-party analytics service receives this data.
 
-**Ask OwnMX** answers a small set of questions about the selected domain. Try “What failed recently?” or “Which aliases are paused?” It uses rules in `public/answers.js` and Vercel AI SDK UI to display progress and answers. Only recent activity and DMARC questions need an extra read from the Worker. The question stays in the browser. Closing the dialog clears it. There’s no model connection, chat history or ability to change settings.
+[Watch Ask OwnMX](https://mintuhouse.github.io/ownmx/#ask) or try it in the [sample dashboard](quickstart.md#try-the-local-demo). Choose **Ask OwnMX → What failed recently?** to check up to 15 recent Worker events for the selected domain. Choose **Open Activity** and filter by **Failures** to look further back.
+
+![Ask OwnMX reporting two mail failures in the last 15 sample events](assets/ask.jpg)
+
+Ask OwnMX uses rules in `public/answers.js` and Vercel AI SDK UI to display progress and answers. Only recent activity and DMARC questions need an extra read from the Worker. The question stays in the browser. Closing the dialog clears it. There’s no model connection, chat history or ability to change settings.
 
 The [ChatGPT connector](chatgpt.md) is separate and optional. Enabling it shares the documented metadata with the authorized client.
 

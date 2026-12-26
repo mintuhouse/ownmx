@@ -6,7 +6,9 @@ Use `hello@example.com` in the inbox you already check. OwnMX forwards incoming 
 
 [Website](https://mintuhouse.github.io/ownmx/) · [Quickstart](docs/quickstart.md) · [Deployment guide](docs/deploy.md) · [Watch the demos](https://mintuhouse.github.io/ownmx/#walkthroughs)
 
-[![OwnMX showing a verified inbox and a connected forwarding rule on a sample domain](docs/assets/setup.jpg)](https://mintuhouse.github.io/ownmx/#walkthroughs)
+[![OwnMX showing a verified inbox and a connected forwarding rule on a sample domain](docs/assets/setup.jpg)](https://mintuhouse.github.io/ownmx/#domain)
+
+**30-second tours** · [Set up a domain](https://mintuhouse.github.io/ownmx/#domain) · [Add one alias](https://mintuhouse.github.io/ownmx/#route) · [Read DMARC reports](https://mintuhouse.github.io/ownmx/#dmarc) · [Ask OwnMX](https://mintuhouse.github.io/ownmx/#ask)
 
 ## Is it a fit?
 

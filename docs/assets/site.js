@@ -1,5 +1,8 @@
-const choices = document.querySelectorAll(".choices a")
-function showDemo(selected) {
+const choices = Array.from(document.querySelectorAll(".choices a"))
+const share = document.querySelector(".share")
+function showDemo() {
+  const selected = choices.find((link) => link.hash === location.hash) || choices[0]
+  share.textContent = "Copy demo link"
   for (const link of choices) {
     const panel = document.querySelector(link.hash)
     const current = selected === link
@@ -7,16 +10,28 @@ function showDemo(selected) {
     panel.hidden = !current
     if (!current) panel.querySelector("video").pause()
   }
+  // A hidden fragment target can't scroll into view until its player is visible.
+  if (selected.hash === location.hash) {
+    document.querySelector(selected.hash).scrollIntoView({ block: "nearest" })
+  }
 }
 
-for (const link of choices) {
-  link.addEventListener("click", (event) => {
-    event.preventDefault()
-    showDemo(link)
-    history.replaceState(null, "", link.hash)
+window.addEventListener("hashchange", showDemo)
+showDemo()
+if (navigator.clipboard) {
+  share.hidden = false
+  share.addEventListener("click", async () => {
+    const current = document.querySelector('.choices [aria-current="true"]')
+    try {
+      await navigator.clipboard.writeText(current.href)
+      if (current.getAttribute("aria-current") === "true") share.textContent = "Link copied"
+    } catch {
+      if (current.getAttribute("aria-current") !== "true") return
+      history.replaceState(null, "", current.hash)
+      share.textContent = "Copy from address bar"
+    }
   })
 }
-showDemo(Array.from(choices).find((link) => link.hash === location.hash) || choices[0])
 
 const modes = document.querySelector(".modes")
 const buttons = modes.querySelectorAll("button")
