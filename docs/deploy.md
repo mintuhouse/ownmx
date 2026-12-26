@@ -13,11 +13,11 @@ Already running OwnMX? Follow the [upgrade checklist](cloudflare.md#upgrade-an-e
 3. Generate a fresh `SESSION_SECRET` with `openssl rand -hex 32` or a password manager. Save it privately, then paste it into the secret field. Keep it for future deployments.
 4. Leave the build command blank and confirm **Deploy command** is `npm run deploy`. Disable preview builds unless you need them. Choose **Deploy**. When the build finishes, open the production URL ending in `.workers.dev`.
 
-**GitHub authorization expired?** Check whether GitHub created a copy before retrying. If Cloudflare offers **New GitHub connection**, sign in to GitHub and authorize **Cloudflare Workers and Pages**. If you land on **Select a repository**, reopen the deploy button above.
+The [Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) creates the copy and fills in the D1 database ID in `wrangler.toml`. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) runs pending migrations before publishing. Check your copy’s default branch and who can push to the production branch. Pushes there can deploy automatically. If you rely on GitHub Actions, check for `.github/workflows/checks.yml`. Our test copy omitted it.
 
-If the warning returns, check [your user authorization](https://github.com/settings/apps/authorizations) and [the app’s repository access](https://github.com/settings/installations) separately. Seeing existing repositories doesn’t guarantee Cloudflare can create a new one. [Reinstalling the app](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/#reinstall-the-cloudflare-github-app) can interrupt other builds. The [manual steps](quickstart.md#deploy-on-cloudflare) leave your GitHub connection alone.
+**GitHub authorization expired?** Check whether GitHub created a copy before retrying. Review [your user authorization](https://github.com/settings/apps/authorizations) and [the app’s repository access](https://github.com/settings/installations) separately. If Cloudflare offers **New GitHub connection**, authorize **Cloudflare Workers and Pages** and reopen the deploy button.
 
-The [Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copies the repository and fills in the database ID in `wrangler.toml`. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) runs pending D1 migrations before publishing the Worker. Future pushes to **your copy’s production branch** can deploy automatically. Review who can push to it.
+If the warning persists, the [manual steps](quickstart.md#deploy-on-cloudflare) leave your GitHub connection alone. [Reinstall the app](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/#reinstall-the-cloudflare-github-app) only as a last resort because it can interrupt other builds. In our test, reauthorization alone failed. Reinstalling with the same selected repositories resolved the warning, and GitHub added the new copy automatically.
 
 ## 2. Set up owner sign-in
 
@@ -42,3 +42,9 @@ Open the Worker URL and choose **Sign in with Cloudflare → Domains → Review 
 Gmail and other mail clients need separate SMTP credentials. The button grants no sending permissions and creates no mail credentials. You can also [run the API without the dashboard](headless.md).
 
 If deployment stops at the database check, confirm you’re using the Cloudflare-created copy with a provisioned D1 database. The public template uses an empty UUID. `npm run deploy` targets only `wrangler.toml`. For a local `wrangler.jsonc` installation, use the manual commands instead.
+
+## Clean up a trial installation
+
+1. Back up any data you want to keep. If you connected a domain, review the records OwnMX manages before disconnecting it. Then sign out.
+2. In the Worker’s **Settings → Builds → API token**, note the token name. Deleting the Worker left this token active in our test.
+3. Remove only the OAuth client, Worker, D1 database and Git repository created for the trial. If the build token was created just for the trial, revoke it in [API tokens](https://dash.cloudflare.com/profile/api-tokens). Leave shared tokens and the GitHub app installed.
