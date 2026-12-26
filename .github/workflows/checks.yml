@@ -1,0 +1,47 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VITE_PLUS_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+      KNIP_TELEMETRY_DISABLED: "1"
+    steps:
+      # Authenticate this fetch only, including in private template copies.
+      - name: Fetch the exact revision
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w 0)"
+          unset GITHUB_TOKEN
+          echo "::add-mask::$auth"
+          git init --quiet
+          AUTH_HEADER="Authorization: Basic $auth" \
+            git --config-env="http.$GITHUB_SERVER_URL/.extraheader=AUTH_HEADER" \
+            fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_REF"
+          unset auth
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+      - name: Select the runner's Node.js 24
+        run: |
+          bindir="$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin' -type d | sort -V | tail -1)"
+          test -x "$bindir/node"
+          "$bindir/node" --version
+          echo "$bindir" >> "$GITHUB_PATH"
+      - name: Check routing, documentation and deployment templates offline
+        run: npm test
+      - name: Install locked development tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check formatting, lint, types and unused code
+        run: npm run check

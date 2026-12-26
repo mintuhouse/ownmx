@@ -1,0 +1,15 @@
+{
+  "entry": [
+    "src/index.ts!",
+    "public/app.js!",
+    "docs/assets/site.js",
+    "dev.mjs",
+    "scripts/{admin,check-dns,deploy-check,doctor,init,verify}.mjs",
+    "test/**/*.test.mjs",
+    "examples/build-plugin.mjs"
+  ],
+  "project": ["src/**/*.ts!", "public/**/*.js!", "docs/assets/*.js", "**/*.mjs", "*.ts"],
+  "includeEntryExports": true,
+  "vite": true,
+  "node": false
+}

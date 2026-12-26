@@ -1,0 +1,172 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import {
+  canTestSending,
+  selectedDomain,
+  pendingSetup,
+  aliasName,
+  aliasAddress,
+  domainCatalog,
+  describe,
+  routeCheck,
+  routePresentation,
+  parseTargets,
+} from "../public/flow.js"
+
+const alias = { address: "test@example.org", enabled: true }
+function event(action, failed = 0, address = alias.address) {
+  return {
+    timestamp: "2026-12-25T00:00:00Z",
+    data: { alias: address, action, failed, succeeded: 2 - failed },
+  }
+}
+
+test("route check uses current settings and incoming mail only", () => {
+  const good = event("forward")
+  assert.equal(routeCheck(alias, [good]).kind, "observed")
+  assert.equal(routeCheck({ ...alias, enabled: false }, [good]).kind, "paused")
+  assert.equal(routeCheck(alias, [event("submit"), event("updated"), good]).kind, "waiting")
+  assert.equal(routeCheck(alias, [event("forward", 0, "other@example.org")]).kind, "waiting")
+  assert.equal(
+    routeCheck(alias, [event("password_revoked"), event("forward", 1), good]).kind,
+    "failed",
+  )
+  assert.match(routeCheck(alias, [event("blocked_loop", 2)]).help, /managed domain/)
+  assert.equal(describe(event("forward", 1)), "Forwarded to 1 of 2")
+  assert.equal(describe(event("submit", 1)), "Provider accepted 1 of 2")
+})
+
+test("pattern events label activity without proving the target's exact route", () => {
+  for (const [kind, label] of [
+    ["wildcard", "Wildcard"],
+    ["regex", "Regular expression"],
+    ["catchall", "Catch-all"],
+  ]) {
+    const good = event("forward_" + kind)
+    const blocked = event("blocked_loop_" + kind, 2)
+    assert.equal(describe(good), label + " · Forwarded to 2 of 2")
+    assert.equal(describe(blocked), label + " · Forwarding loop blocked")
+    assert.equal(routeCheck(alias, [good, blocked]).kind, "waiting")
+    assert.equal(routeCheck(alias, [blocked, event("forward")]).kind, "observed")
+    assert.equal(routeCheck(alias, [good, event("forward", 1)]).kind, "failed")
+  }
+})
+
+const parse = (value) => parseTargets(value, ["example.org"])
+test("onboarding accepts pasted lists and catches common inbox problems", () => {
+  assert.deepEqual(parse(" a@example.net ; b@example.net\nc@example.net, ").targets, [
+    "a@example.net",
+    "b@example.net",
+    "c@example.net",
+  ])
+  assert.match(parse("me@example.net, ME@example.net").error, /duplicate/)
+  assert.match(parse("ALIAS@EXAMPLE.ORG").error, /loop/)
+  assert.ok(parse("Missing domain").error)
+  assert.ok(parse(",,").error)
+  assert.ok(parse(Array.from({ length: 11 }, (_, i) => i + "@example.net").join(",")).error)
+})
+
+test("domain discovery distinguishes unavailable, inactive and subdomain zones without hiding configured domains", () => {
+  const managed = ["example.org", "mx.eu.example.net", "private.example"]
+  const visible = [
+    { domain: "example.org", status: "pending", managed: true },
+    { domain: "example.net", status: "active", managed: false },
+    { domain: "unrelated.example", status: "moved", managed: false },
+  ]
+  const catalog = domainCatalog(managed, visible)
+  assert.deepEqual(
+    catalog.map((z) => z.status),
+    ["pending", "subdomain", "no visible zone", "active", "moved"],
+  )
+  assert.deepEqual(
+    catalog.filter((z) => z.managed).map((z) => z.domain),
+    managed,
+  )
+  assert.ok(domainCatalog(managed).every((z) => z.status === undefined))
+  assert.equal(domainCatalog(["notexample.net"], visible)[0].status, "no visible zone")
+  visible[1].status = "moved"
+  assert.equal(domainCatalog(managed, visible)[1].status, "parent moved")
+})
+
+test("setup only offers changes consistent with route provenance and permission", () => {
+  const base = {
+    route: "connected",
+    verified: true,
+    routing: true,
+    canCreate: true,
+    canDisconnect: true,
+  }
+  for (const ownership of ["external", "conflict", "changed", undefined]) {
+    const view = routePresentation({ ...base, ownership }, true)
+    assert.ok(!view.action)
+    assert.notEqual(view.label, "Managed by OwnMX")
+  }
+  const own = { ...base, ownership: "managed" }
+  assert.equal(routePresentation(own, false).action, "disconnect")
+  assert.equal(routePresentation({ ...own, canDisconnect: false }, true).action, "authorize")
+  assert.equal(
+    routePresentation({ ...own, ownership: "changed", canForget: true }, true).action,
+    "forget",
+  )
+  const free = { ...base, route: "missing", ownership: "empty" }
+  assert.equal(routePresentation(free, true).action, "connect")
+  assert.equal(routePresentation({ ...free, canCreate: false }, true).action, "authorize")
+  for (const extra of [{ parentZone: "example.org" }, { verified: false }, { routing: false }])
+    assert.ok(!routePresentation({ ...free, ...extra }, true).action)
+  assert.ok(!routePresentation(free, false).action)
+})
+
+test("pasting an address only strips the selected domain", () => {
+  assert.equal(aliasName(" news+tag@EXAMPLE.ORG ", "example.org"), "news+tag")
+  assert.equal(aliasName(" news ", "example.org"), "news")
+  for (const input of ["news@elsewhere.org", "news@sub.example.org", "news@other@example.org"])
+    assert.ok(aliasName(input, "example.org").includes("@"))
+})
+
+test("activation and alias editing accept the same address only on the selected domain", () => {
+  const domain = "example.org"
+  for (const value of [" Test+news ", "Test+news@EXAMPLE.ORG"]) {
+    assert.equal(aliasAddress(value, domain), "test+news@example.org")
+  }
+  for (const value of [
+    "",
+    "bad..name",
+    ".name",
+    "test@elsewhere.example",
+    "a@@example.org",
+    "*",
+    "a".repeat(65),
+  ]) {
+    assert.throws(() => aliasAddress(value, domain))
+  }
+  assert.throws(() => aliasAddress("a".repeat(64), ("d".repeat(62) + ".").repeat(3) + "org"))
+})
+
+test("remember only a current domain and check progress only for the original pending setup", () => {
+  const domains = ["a.example", "b.example"]
+  assert.equal(selectedDomain(domains, "b.example"), "b.example")
+  assert.equal(selectedDomain(domains, "removed.example"), "a.example")
+  assert.equal(selectedDomain([], "removed.example"), undefined)
+  const setup = { domain: "a.example", status: "pending" }
+  assert.equal(pendingSetup("a.example", "setup", setup), true)
+  assert.equal(pendingSetup("b.example", "setup", setup), false)
+  assert.equal(pendingSetup("a.example", "domains", setup), false)
+  assert.equal(pendingSetup(undefined, "setup", setup), false)
+  assert.equal(pendingSetup("a.example", "setup", undefined), false)
+  for (const status of ["active", "review", "disconnecting"]) {
+    assert.equal(pendingSetup("a.example", "setup", { ...setup, status }), false)
+  }
+})
+
+test("the delivery test needs its own API permission and a configured Worker provider", () => {
+  const sending = { ...alias, provider: "ses", sendApi: true, sendSmtp: false }
+  const providers = { ses: true, cloudflare: false }
+  assert.equal(canTestSending(sending, providers), true)
+  for (const disabled of [
+    { enabled: false },
+    { sendApi: false, sendSmtp: true },
+    { provider: null },
+    { provider: "cloudflare" },
+  ])
+    assert.equal(canTestSending({ ...sending, ...disabled }, providers), false)
+})

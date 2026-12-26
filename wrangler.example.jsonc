@@ -1,0 +1,32 @@
+{
+  "name": "ownmx",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Optional admin portal. Remove the assets object for an API-only deployment.
+  "assets": {
+    "directory": "./public",
+    "run_worker_first": ["/api/*", "/mcp", "/.well-known/*", "/oauth/*"]
+  },
+  // Optional native Cloudflare sending. Restrict both lists to your addresses.
+  // "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["hello@example.com"], "allowed_destination_addresses": ["owner@example.net"] }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ownmx", "database_id": "replace-with-d1-id" }
+  ],
+  "vars": {
+    // Leave empty to select zones in the portal. Include exact names for API-only deployments.
+    "DOMAINS": "",
+    "CF_ACCOUNT_ID": "replace-with-cloudflare-account-id",
+    // Required owner and private Cloudflare OAuth client. See docs/cloudflare.md.
+    // Store SESSION_SECRET separately with wrangler secret put SESSION_SECRET.
+    "CF_ADMIN_ID": "replace-with-cloudflare-user-id",
+    "CF_ADMIN_ORIGIN": "https://ownmx.example.workers.dev",
+    "CF_CLIENT_ID": "replace-with-cloudflare-client-id",
+    // Optional. Use the public HTTPS origin of your deployment for MCP.
+    // "MCP_ORIGIN": "https://ownmx.example.workers.dev",
+    // "MCP_WEBHOOK_ORIGINS": "discover",
+    "AWS_REGION": "us-east-1"
+    // Optional, only behind Spectrum Enterprise flexible TLS on port 465
+    // , "SMTP_TLS_HOST": "smtp.example.com"
+  }
+}

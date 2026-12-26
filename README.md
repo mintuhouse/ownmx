@@ -1,0 +1,47 @@
+# OwnMX
+
+Use `hello@example.com` in the inbox you already check. OwnMX forwards incoming mail to one or more verified addresses. Reply from your domain in Gmail or another mail app using your provider’s SMTP settings.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mintuhouse/ownmx)
+
+[Website](https://mintuhouse.github.io/ownmx/) · [Quickstart](docs/quickstart.md) · [Deployment guide](docs/deploy.md) · [Watch the demos](https://mintuhouse.github.io/ownmx/#walkthroughs)
+
+[![OwnMX showing a verified inbox and a connected forwarding rule on a sample domain](docs/assets/setup.jpg)](https://mintuhouse.github.io/ownmx/#walkthroughs)
+
+## Is it a fit?
+
+OwnMX is for one owner running low-volume mail on Cloudflare Workers. It uses D1 for settings and delivery events. Messages stay in your inbox. There’s no mailbox server to maintain, and you can run without the dashboard.
+
+- **Receiving** requires Cloudflare DNS and Email Routing. Use exact aliases, wildcards, regular expressions or a catch-all.
+- **Sending** uses Amazon SES or Cloudflare Email Sending for Worker submissions. Cloudflare supports transactional mail only. For personal replies, connect your mail app directly to a suitable SMTP provider.
+- **Existing mail** keeps working at its current provider until you change routing. [Plan a migration](docs/migration.md) before changing MX records.
+
+The button creates a copy of the project. [Finish owner sign-in](docs/deploy.md#2-set-up-owner-sign-in) after deployment. Connecting a domain is separate. On an unused domain, **Activate email** sets up forwarding, sending and DMARC `p=reject`. Disconnect only removes unchanged settings that OwnMX created.
+
+## Try it locally
+
+With Git and Node.js 24.12+ or 26, run the demo without installing packages.
+
+```sh
+git clone https://github.com/mintuhouse/ownmx.git
+cd ownmx
+npm run dev -- --discover
+```
+
+Open [the demo](http://127.0.0.1:8787/#domains), choose **Review DNS** next to `pinepost.example` and click **Activate email**. Try **Disconnect email** to undo it. The demo uses sample data and sends no mail.
+
+## Guides
+
+| I want to…                             | Start here                                                                                          |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Set up a Worker and sign in            | [Deploy button](docs/deploy.md) or [manual installation](docs/manual.md)                            |
+| Add an address or move an existing one | [Domains and routes](docs/cloudflare.md) · [Migration](docs/migration.md)                           |
+| Reply from my domain                   | [SMTP settings](docs/manual.md#send-with-cloudflare-or-ses) · [Gmail](docs/manual.md#connect-gmail) |
+| Check why mail failed                  | [Troubleshooting](docs/quickstart.md#if-a-test-fails) · [DMARC reports](docs/dmarc.md)              |
+| Automate routing and events            | [API and CLI](docs/headless.md) · [ChatGPT and MCP](docs/chatgpt.md)                                |
+
+## Contribute
+
+[How it works](docs/architecture.md) · [Development and tests](CONTRIBUTING.md) · [Issues](https://github.com/mintuhouse/ownmx/issues) · [Report a vulnerability privately](SECURITY.md)
+
+[![Checks](https://github.com/mintuhouse/ownmx/actions/workflows/checks.yml/badge.svg)](https://github.com/mintuhouse/ownmx/actions/workflows/checks.yml) [MIT license](LICENSE)

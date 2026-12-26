@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OwnMX — Email aliases on your own domain</title>
+    <meta
+      name="description"
+      content="Forward custom addresses to your inbox and reply from your domain. Self-host OwnMX on Cloudflare Workers. Open source under the MIT license."
+    />
+    <link rel="canonical" href="https://mintuhouse.github.io/ownmx/" />
+    <link rel="icon" href="assets/mark.svg" />
+    <link rel="stylesheet" href="assets/site.css" />
+    <meta property="og:title" content="OwnMX — Your domain. Your inbox." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://mintuhouse.github.io/ownmx/" />
+    <meta
+      property="og:description"
+      content="Self-host email forwarding and reply from your domain with the mail app you already use."
+    />
+    <meta property="og:image" content="https://mintuhouse.github.io/ownmx/assets/setup.jpg" />
+    <script defer src="assets/site.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap" aria-label="Main">
+        <a class="brand" href="./"
+          ><img src="assets/mark.svg" alt="" width="36" height="36" />OwnMX</a
+        >
+        <a href="#walkthroughs">Demos</a>
+        <a href="quickstart.html">Docs</a>
+        <a class="repo" href="https://github.com/mintuhouse/ownmx"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+      </nav>
+    </header>
+    <main id="main">
+      <section class="sky">
+        <div class="wrap">
+          <h1>Your domain.<br />Same inbox.</h1>
+          <p>
+            Forward mail from your own domain to Gmail or any inbox. Reply from the same address in
+            the mail app you already use.
+          </p>
+          <div class="actions">
+            <a class="primary" href="deploy.html">Deploy to Cloudflare</a>
+            <a class="play" href="#walkthroughs"
+              ><svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8" />
+                <path d="M10 7.5 17 12l-7 4.5z" fill="currentColor" /></svg
+              >Watch demo</a
+            >
+          </div>
+          <small>Open source. Self-hosted on one Cloudflare Worker.</small>
+        </div>
+      </section>
+      <section id="walkthroughs" class="wrap tours">
+        <div class="intro">
+          <h2>Set up your first address</h2>
+          <p>
+            Start with a domain you own. OwnMX checks where mail goes before you change anything.
+          </p>
+          <div class="choices">
+            <a href="#domain" aria-controls="domain">A new domain <small>0:30</small></a>
+            <a href="#route" aria-controls="route">An existing mail route <small>0:30</small></a>
+          </div>
+          <a href="quickstart.html">Follow the quickstart</a>
+        </div>
+        <figure id="domain">
+          <video
+            aria-label="Activate and disconnect a new domain"
+            controls
+            playsinline
+            preload="none"
+            width="1360"
+            height="960"
+            poster="assets/setup.jpg"
+            src="assets/domain.mp4"
+          >
+            <a href="assets/domain.mp4">Download the new domain demo</a>
+          </video>
+          <figcaption>New domain · Sample data · Silent with on-screen instructions</figcaption>
+          <details>
+            <summary>Read the steps</summary>
+            <ol>
+              <li>Choose Review DNS for pinepost.example.</li>
+              <li>
+                Confirm that the domain and subdomains are unused for mail. Review the alias, inbox
+                and DMARC policy before choosing Activate email.
+              </li>
+              <li>Look for a verified inbox and a route marked Managed by OwnMX.</li>
+              <li>
+                Wait for Cloudflare Email Routing to show Enabled. Send from another mailbox and
+                check the destination inbox.
+              </li>
+              <li>Choose Disconnect email, confirm and review DNS again.</li>
+            </ol>
+          </details>
+        </figure>
+        <figure id="route">
+          <video
+            aria-label="Connect and disconnect one alias on an existing domain"
+            controls
+            playsinline
+            preload="none"
+            width="1360"
+            height="960"
+            poster="assets/route.jpg"
+            src="assets/route.mp4"
+          >
+            <a href="assets/route.mp4">Download the existing domain demo</a>
+          </video>
+          <figcaption>
+            Existing domain · Sample data · Silent with on-screen instructions
+          </figcaption>
+          <details>
+            <summary>Read the steps</summary>
+            <ol>
+              <li>Review northpine.example and confirm Cloudflare already receives its mail.</li>
+              <li>Choose Connect domain. DNS stays as it is.</li>
+              <li>Enter news, choose a verified inbox and create the alias.</li>
+              <li>For an empty route, choose Connect route. Leave existing rules alone.</li>
+              <li>Disconnect route removes the rule OwnMX created. The alias stays saved.</li>
+            </ol>
+          </details>
+        </figure>
+      </section>
+      <section class="local">
+        <div class="wrap split">
+          <div>
+            <h2>Try it on your laptop</h2>
+            <p>Use Git and Node.js 24.12+ or 26. The demo uses sample domains and sends no mail.</p>
+            <p>
+              Once it starts, open <a href="http://127.0.0.1:8787/#domains">the local dashboard</a>.
+            </p>
+          </div>
+          <div class="terminal">
+            <button type="button" hidden>Copy</button>
+            <pre><code>git clone https://github.com/mintuhouse/ownmx.git
+cd ownmx
+npm run dev -- --discover</code></pre>
+          </div>
+        </div>
+      </section>
+      <section class="wrap split questions" id="questions">
+        <div>
+          <h2>Before you switch</h2>
+          <p>
+            OwnMX manages addresses for one owner. Your inbox provider still stores and searches
+            your mail.
+          </p>
+          <a href="architecture.html">How OwnMX works</a>
+        </div>
+        <div>
+          <details open>
+            <summary>Can I keep using Gmail?</summary>
+            <p>
+              Yes. Forward your alias to Gmail. In Gmail’s Send mail as settings, add the alias and
+              your provider’s SMTP credentials.
+              <a href="manual.html#connect-gmail">Set up replies</a>.
+            </p>
+          </details>
+          <details>
+            <summary>What if my domain already receives mail?</summary>
+            <p>
+              Leave the current MX records in place. You can review them without changing mail
+              delivery. <a href="migration.html">Plan a migration</a> before switching hosts.
+            </p>
+          </details>
+          <details>
+            <summary>Which providers can I use?</summary>
+            <p>
+              Receiving through OwnMX requires Cloudflare DNS and Email Routing. The Worker can send
+              through Amazon SES or Cloudflare Email Sending. Cloudflare limits sending to
+              transactional email. For correspondence, choose an SMTP service that allows it.
+              <a href="manual.html#send-with-cloudflare-or-ses">Compare settings</a>.
+            </p>
+          </details>
+          <details>
+            <summary>Can I run without the dashboard?</summary>
+            <p>
+              Yes. Use the <a href="headless.html">CLI and HTTP API</a> to manage aliases. Give
+              <a href="chatgpt.html">ChatGPT or another MCP client</a> read-only access to routing
+              summaries.
+            </p>
+          </details>
+          <details>
+            <summary>What does it cost?</summary>
+            <p>
+              OwnMX is MIT licensed. Your domain, Cloudflare usage and sending provider may cost
+              money. Check
+              <a href="https://developers.cloudflare.com/email-service/platform/limits/"
+                >Cloudflare’s sending limits</a
+              >
+              for your plan.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="./"><img src="assets/mark.svg" width="29" height="29" alt="" />OwnMX</a
+      ><a href="quickstart.html">Documentation</a
+      ><a href="https://github.com/mintuhouse/ownmx/blob/main/CONTRIBUTING.md">Contribute</a
+      ><a href="https://github.com/mintuhouse/ownmx/security/policy">Security</a
+      ><a href="https://github.com/mintuhouse/ownmx/blob/main/LICENSE">MIT license</a>
+    </footer>
+  </body>
+</html>

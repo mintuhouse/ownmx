@@ -1,0 +1,203 @@
+const changes = {
+  created: "Alias created",
+  updated: "Alias updated",
+  deleted: "Alias deleted",
+  password_rotated: "SMTP password issued",
+  password_revoked: "SMTP password revoked",
+}
+
+// A single aggregate row can represent many messages. Either aligned
+// mechanism passes DMARC, even when the receiver applies a different action.
+export function alignmentTotals(rows) {
+  let total = 0
+  let passed = 0
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.count) || row.count < 1)
+      throw new Error("Invalid DMARC message count.")
+    total += row.count
+    if (row.dkim || row.spf) passed += row.count
+  }
+  return { total, passed, failed: total - passed }
+}
+
+// Direct SMTP and Worker SMTP permissions never imply access to the send API.
+export function canTestSending(alias, providers) {
+  return Boolean(alias.enabled && alias.sendApi && alias.provider && providers[alias.provider])
+}
+
+export function describe(event) {
+  const { action, succeeded, failed } = event.data
+  if (event.name === "alias.changed") return changes[action] || "Alias changed"
+  const total = succeeded + failed
+  if (action === "submit") return `Provider accepted ${succeeded} of ${total}`
+  const prefix = action.endsWith("_wildcard")
+    ? "Wildcard · "
+    : action.endsWith("_regex")
+      ? "Regular expression · "
+      : action.endsWith("_catchall")
+        ? "Catch-all · "
+        : ""
+  if (action.startsWith("blocked_loop")) return prefix + "Forwarding loop blocked"
+  return prefix + `Forwarded to ${succeeded} of ${total}`
+}
+
+// Events arrive newest first. Old evidence is not proof of a changed route.
+export function routeCheck(alias, events) {
+  if (!alias.enabled)
+    return {
+      kind: "paused",
+      title: "Forwarding paused",
+      help: "Activate this alias before testing the route.",
+    }
+  for (const event of events) {
+    if (event.data.alias !== alias.address) continue
+    const { action, failed } = event.data
+    if (["created", "updated", "deleted"].includes(action)) break
+    // Receiving mail through a pattern says nothing about the exact address.
+    if (action !== "forward" && action !== "blocked_loop") continue
+    const help =
+      action === "blocked_loop"
+        ? "Remove destinations on a managed domain, then test again."
+        : failed
+          ? "Check each destination in Cloudflare. Successful forwards won’t be retried."
+          : "Check the destination inboxes and spam folders to confirm receipt."
+    return {
+      kind: failed ? "failed" : "observed",
+      title: describe(event),
+      help,
+      timestamp: event.timestamp,
+    }
+  }
+  return {
+    kind: "waiting",
+    title: "Waiting for a test",
+    help: "Wait until Cloudflare Email Routing shows Enabled. A test sent while Syncing can bounce. Send from a different mailbox, then refresh. Gmail can hide mail sent back to the same inbox.",
+  }
+}
+
+export function parseTargets(input, domains) {
+  const targets = input
+    .split(/[,\n;]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!targets.length || targets.length > 10) return { error: "Enter between 1 and 10 inboxes." }
+  const seen = new Set()
+  for (const value of targets) {
+    const address = value.toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))
+      return { error: "Check the destination address " + value + "." }
+    if (domains.includes(address.split("@")[1]))
+      return {
+        error: "Use an inbox outside the domains managed here to prevent a forwarding loop.",
+      }
+    if (seen.has(address)) return { error: "Remove the duplicate destination " + value + "." }
+    seen.add(address)
+  }
+  return { targets }
+}
+
+// A routing subdomain can be configured without a Cloudflare zone of its own.
+// Only a completed discovery response can tell us that a zone isn't visible.
+export function domainCatalog(managed, visible) {
+  const known = new Set(managed)
+  const byName = new Map(visible?.map((zone) => [zone.domain, zone.status]))
+  const selected = managed.map((domain) => {
+    let status = byName.get(domain)
+    if (!status && visible) {
+      const parts = domain.split(".")
+      while (parts.length > 2) {
+        parts.shift()
+        const parent = byName.get(parts.join("."))
+        if (parent) {
+          status = parent === "active" ? "subdomain" : "parent " + parent
+          break
+        }
+      }
+      status ??= "no visible zone"
+    }
+    return { domain, managed: true, status }
+  })
+  return [...selected, ...(visible ?? []).filter((zone) => !known.has(zone.domain))]
+}
+
+// Never infer ownership from the destination Worker or from previous delivery.
+export function routePresentation(status, enabled) {
+  const { ownership, route, routing, verified, parentZone } = status
+  const ready = enabled && routing && verified
+  if (ownership === "changed")
+    return {
+      label: "Changed",
+      detail:
+        "The saved rule no longer matches Cloudflare or its creation is unconfirmed. Check Cloudflare before clearing the local link.",
+      action: status.canForget ? "forget" : null,
+    }
+  if (ownership === "conflict" || route === "conflict")
+    return {
+      label: "Conflict",
+      detail: "Another rule uses this address. Keep it and choose a different alias.",
+    }
+  if (route === "connected" && (ownership === "managed" || ownership === "external")) {
+    const managed = ownership === "managed"
+    return {
+      label: managed ? "Managed by OwnMX" : "External · read-only",
+      detail:
+        (managed
+          ? "OwnMX created this exact rule."
+          : "An existing rule points here. OwnMX will leave it unchanged.") +
+        (parentZone ? " Check subdomain MX separately." : "") +
+        (!routing ? " Email Routing is not ready." : ""),
+      connected: ready,
+      action: managed && !parentZone ? (status.canDisconnect ? "disconnect" : "authorize") : null,
+    }
+  }
+  if (ownership !== "empty" || route !== "missing")
+    return { label: "Unknown", detail: "Recheck Cloudflare before changing anything." }
+  if (!enabled) return { label: "Empty", detail: "Activate this alias to connect a route." }
+  if (!routing)
+    return {
+      label: "Empty",
+      detail:
+        "Review MX records below. If you already receive mail elsewhere, keep those records. Cloudflare Email Routing must be active to connect here.",
+    }
+  if (!verified) return { label: "Empty", detail: "Verify each inbox first, then recheck." }
+  if (parentZone)
+    return {
+      label: "Empty",
+      detail: "Add this exact address manually on " + parentZone + " and verify subdomain MX.",
+    }
+  return {
+    label: "Empty",
+    detail: "Connect only this address to the Worker. DNS and other rules stay unchanged.",
+    action: status.canCreate ? "connect" : "authorize",
+  }
+}
+
+// A pasted address can only use the domain the owner selected.
+export function aliasName(input, domain) {
+  const value = input.trim()
+  const suffix = "@" + domain.toLowerCase()
+  return value.toLowerCase().endsWith(suffix) ? value.slice(0, -suffix.length) : value
+}
+
+export function aliasAddress(input, domain) {
+  const local = aliasName(input, domain)
+  if (local.includes("@")) throw new Error("Enter a name or an address on " + domain + ".")
+  if (local.length > 64 || local.length + 1 + domain.length > 254)
+    throw new Error("Shorten the alias to fit this domain. The name can be up to 64 characters.")
+  if (!/^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*$/i.test(local))
+    throw new Error(
+      "Use letters, numbers, dots, underscores, plus, percent or hyphen. Avoid empty parts.",
+    )
+  return local.toLowerCase() + "@" + domain
+}
+
+// A tab can remember a previous selection, but only server-managed domains are eligible.
+export function selectedDomain(domains, remembered) {
+  return domains.includes(remembered) ? remembered : domains[0]
+}
+
+// A continuation is tied to the activation request, never to a different domain
+// picked while Cloudflare was responding.
+export function pendingSetup(requested, page, setup) {
+  return page === "setup" && setup?.status === "pending" && setup.domain === requested
+}

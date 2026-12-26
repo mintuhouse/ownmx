@@ -1,0 +1,17 @@
+{
+  "name": "ownmx",
+  "version": "0.1.0",
+  "description": "Check email alias configuration and follow forwarding activity on your OwnMX Worker.",
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "OwnMX",
+    "shortDescription": "Inspect aliases and monitor forwarding failures",
+    "category": "Productivity",
+    "capabilities": ["Read"],
+    "defaultPrompt": [
+      "Which OwnMX aliases are paused?",
+      "Show my latest forwarding failures in OwnMX."
+    ]
+  }
+}

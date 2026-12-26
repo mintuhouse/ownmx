@@ -1,0 +1,557 @@
+import { validAddress, validDomain } from "./address.ts"
+import { mailSetupAccess } from "./cloudflare-auth.ts"
+import { cloudflare, isCloudflareId, workerName } from "./cloudflare-client.ts"
+import { withDomains } from "./cloudflare-domains.ts"
+import { cloudflareRoute, snapshot } from "./cloudflare-route.ts"
+import { domains, managed, type Env } from "./core.ts"
+import { publicDns } from "./dns-check.ts"
+import { error, json, jsonValue } from "./http.ts"
+import { isObject } from "./json.ts"
+import { record, type Context } from "./journal.ts"
+import { mailInventory } from "./mail-inventory.ts"
+
+interface Setup {
+  domain: string
+  address: string
+  destination: string
+  account_id: string
+  zone_id: string
+  worker: string
+  operation: string
+  status: "pending" | "active" | "review" | "disconnecting"
+  lease: string
+  dmarc: string
+  sending: string
+  routing: string
+  sender: string
+  settings: string
+  catchall: string
+}
+
+type Service = ReturnType<typeof cloudflare>
+const invalidSetup = () => error("Choose one domain, an alias and a verified external inbox.")
+const conflict = (message: string) => error(message, 409)
+const external =
+  "Mail settings exist, changed or could not be verified. Review Cloudflare before continuing."
+
+export async function setupList(env: Env) {
+  if (!env.CF_ACCOUNT_ID) return []
+  const { results } = await env.DB.prepare(
+    "SELECT domain,address,status FROM mail_setups WHERE account_id=? ORDER BY domain",
+  )
+    .bind(env.CF_ACCOUNT_ID.toLowerCase())
+    .all<Pick<Setup, "domain" | "address" | "status">>()
+  return results
+}
+
+function identity(item: unknown, domain: string) {
+  if (!isObject(item) || item.name !== domain || item.enabled !== true)
+    throw new Error("Unconfirmed identity")
+  const id = item.id ?? item.tag
+  if (!isCloudflareId(id) || (item.tag !== undefined && item.tag !== id))
+    throw new Error("Missing identity")
+  return id
+}
+
+function settingsSnapshot(item: unknown, domain: string) {
+  identity(item, domain)
+  if (!isObject(item)) throw new Error("Missing settings")
+  // Routing sync and rule changes update these three service fields independently.
+  // All configuration, creation, rule and DNS metadata must still match.
+  return snapshot({ ...item, status: null, synced: null, modified: null })
+}
+
+// Sending can share the dormant routing domain's original creation time.
+// In that case require the exact shared timestamp and a fresh modification.
+function newlyEnabled(
+  sender: Record<string, unknown>,
+  settings: Record<string, unknown>,
+  started: number,
+) {
+  const fresh = (value: unknown) =>
+    typeof value === "string" &&
+    Date.parse(value) >= started - 1000 &&
+    Date.parse(value) <= Date.now() + 1000
+  return (
+    fresh(sender.created) ||
+    (typeof sender.created === "string" &&
+      Number.isFinite(Date.parse(sender.created)) &&
+      sender.created === settings.created &&
+      fresh(sender.modified))
+  )
+}
+
+function provider(api: Service, zone: string, domain: string) {
+  const root = "zones/" + zone
+  const routing = root + "/email/routing"
+  const senders = root + "/email/sending/subdomains"
+  const dns = root + "/dns_records"
+  const inventory = async (created?: { group: "sending" | "routing"; since: number }) =>
+    mailInventory(domain, await api.list(dns), created)
+
+  async function verifiedSender(id: string) {
+    const result = await api.get(senders + "/" + id + "/dns/status")
+    return (
+      isObject(result) &&
+      result.status === "ready" &&
+      (result.errors === undefined || (Array.isArray(result.errors) && result.errors.length === 0))
+    )
+  }
+
+  async function inspect(setup?: Setup) {
+    const [records, settings, send, rules, fallback] = await Promise.all([
+      inventory(),
+      api.get(routing),
+      api.list(senders),
+      api.list(routing + "/rules"),
+      api.get(routing + "/rules/catch_all"),
+    ])
+    if (
+      records.dmarc !== (setup?.dmarc ?? "") ||
+      records.routing !== (setup?.routing ?? "") ||
+      records.sending !== (setup?.sending ?? "")
+    )
+      throw new Error("Unowned DNS")
+    if (
+      !isObject(settings) ||
+      (setup?.settings
+        ? settingsSnapshot(settings, domain) !==
+          settingsSnapshot(JSON.parse(setup.settings), domain)
+        : settings.enabled !== false ||
+          settings.status !== "unconfigured" ||
+          settings.name !== domain)
+    )
+      throw new Error("Unowned routing")
+    if (
+      !isObject(fallback) ||
+      fallback.enabled !== false ||
+      !Array.isArray(fallback.matchers) ||
+      fallback.matchers.length !== 1 ||
+      !isObject(fallback.matchers[0]) ||
+      fallback.matchers[0].type !== "all" ||
+      (setup && snapshot(fallback) !== setup.catchall)
+    )
+      throw new Error("Catch-all changed")
+    // The rules endpoint can include the separately inspected disabled catch-all.
+    // Exclude at most one exact copy. All other rules still block setup.
+    const catchall = snapshot(fallback)
+    const index = rules.findIndex((rule) => snapshot(rule) === catchall)
+    if (index >= 0) rules.splice(index, 1)
+    const sender = send[0]
+    if (
+      setup?.sender
+        ? send.length !== 1 || !sender || snapshot(sender) !== setup.sender
+        : send.length !== 0
+    )
+      throw new Error("Unowned sender")
+    return {
+      rules,
+      records,
+      settings,
+      catchall,
+      senderId: sender ? identity(sender, domain) : "",
+    }
+  }
+  return { inspect, routing, senders, dns, inventory, verifiedSender }
+}
+
+// Public lookups alone can never prove ownership. Only report a match after
+// comparing the fresh zone inventory against the journal from this Worker.
+export async function dnsOwnership(env: Env, domain: string, token: string) {
+  const account = env.CF_ACCOUNT_ID?.toLowerCase()
+  if (!account || !env.importedDomains?.includes(domain)) return undefined
+  const row = await env.DB.prepare("SELECT * FROM mail_setups WHERE domain=? AND account_id=?")
+    .bind(domain, account)
+    .first<Setup>()
+  if (!row) return undefined
+  if (!env.CF_ADMIN_ORIGIN || !new URL(env.CF_ADMIN_ORIGIN).hostname.startsWith(row.worker + "."))
+    return "Unknown"
+  try {
+    const api = cloudflare(token)
+    const zone = await api.findZone(account, domain)
+    if (!zone?.active || !zone.full || zone.id !== row.zone_id) return "Unknown"
+    const records = await provider(api, zone.id, domain).inventory()
+    if (
+      records.routing !== row.routing ||
+      records.dmarc !== row.dmarc ||
+      records.sending !== row.sending
+    )
+      return "Changed"
+    return row.routing && row.dmarc && row.sending ? "Managed by OwnMX" : "Unknown"
+  } catch {
+    return "Unknown"
+  }
+}
+
+async function reserve(
+  env: Env,
+  api: Service,
+  zone: string,
+  account: string,
+  worker: string,
+  domain: string,
+  address: string,
+  destination: string,
+  lease: string,
+) {
+  const [report, inboxes, view] = await Promise.all([
+    publicDns(domain),
+    api.verifiedInboxes(account),
+    provider(api, zone, domain).inspect(),
+  ])
+  if (
+    !inboxes.has(destination) ||
+    view.rules.length ||
+    [report.mx, report.spf, report.dmarc, report.bounceMx, report.bounceSpf, report.dkim].some(
+      (item) => item !== "missing",
+    )
+  )
+    return false
+  const result = await env.DB.prepare(
+    `INSERT INTO mail_setups(domain,account_id,zone_id,worker,address,destination,operation,status,lease,expires,catchall)
+     SELECT ?,?,?,?,?,?,?,'pending',?,unixepoch()+120,?
+     WHERE NOT EXISTS (SELECT 1 FROM connected_domains WHERE domain IN (?,?))
+     AND NOT EXISTS (SELECT 1 FROM aliases WHERE substr(address,instr(address,'@')+1)=?)
+     AND NOT EXISTS (SELECT 1 FROM aliases,json_each(aliases.destinations) AS d WHERE lower(substr(d.value,instr(d.value,'@')+1))=?)`,
+  )
+    .bind(
+      domain,
+      account,
+      zone,
+      worker,
+      address,
+      destination,
+      crypto.randomUUID(),
+      lease,
+      view.catchall,
+      domain,
+      destination.split("@")[1] ?? "",
+      domain,
+      domain,
+    )
+    .run()
+  return !!result.meta.changes
+}
+
+// Only the original alias, with its original privileges and no dependent
+// local rules, may be automatically removed. A lease serializes retries.
+async function execute(
+  request: Request,
+  env: Env,
+  token: string,
+  scopes: string[],
+  api: Service,
+  row: Setup,
+  remove: boolean,
+  ctx: Context | undefined,
+) {
+  const { domain, address, zone_id: zone, lease } = row
+  const { inspect, routing, senders, dns, inventory, verifiedSender } = provider(api, zone, domain)
+  const result = () => json({ domain, address, status: row.status })
+  // Enabling or disabling routing touches the shared sender timestamp.
+  // Only rebase that field immediately after our own confirmed routing write.
+  async function routingChanged(started: number) {
+    if (!row.sender) return
+    const send = await api.list(senders)
+    const sender = send[0]
+    const previous: unknown = JSON.parse(row.sender)
+    if (send.length !== 1 || !sender || !isObject(previous)) throw new Error("Sender changed")
+    if (snapshot(sender) === row.sender) return
+    if (
+      typeof sender.modified !== "string" ||
+      !(
+        Date.parse(sender.modified) >= started - 1000 &&
+        Date.parse(sender.modified) <= Date.now() + 1000
+      ) ||
+      snapshot({ ...sender, modified: previous.modified }) !== row.sender
+    )
+      throw new Error("Sender changed")
+    row.sender = snapshot(sender)
+  }
+  async function save() {
+    const written = await env.DB.prepare(
+      `UPDATE mail_setups SET status=?,dmarc=?,routing=?,sending=?,sender=?,settings=?
+       WHERE domain=? AND lease=? AND expires>unixepoch()`,
+    )
+      .bind(
+        row.status,
+        row.dmarc,
+        row.routing,
+        row.sending,
+        row.sender,
+        row.settings,
+        domain,
+        lease,
+      )
+      .run()
+    if (!written.meta.changes) throw new Error("Lease expired")
+  }
+  const routeUrl = new URL("/api/cloudflare/route", request.url)
+  routeUrl.searchParams.set("address", address)
+  async function route(method: "POST" | "DELETE") {
+    const response = await cloudflareRoute(
+      new Request(routeUrl, { method, headers: { Origin: routeUrl.origin } }),
+      env,
+      token,
+      scopes,
+      lease,
+    )
+    if (!response.ok) throw new Error("Route not confirmed")
+  }
+
+  try {
+    if (!remove && !(await api.verifiedInboxes(row.account_id)).has(row.destination))
+      throw new Error("Inbox verification changed")
+    let view = await inspect(row)
+    // A failed route POST can leave a reservation. Only clear it after the
+    // in-flight window and a fresh, complete list proving no rule exists.
+    if (!view.rules.length) {
+      await env.DB.prepare(`DELETE FROM route_ownership WHERE address=? AND zone_id=? AND account_id=?
+        AND worker=? AND rule_id IS NULL AND created_at<=unixepoch()-60`)
+        .bind(address, zone, row.account_id, row.worker)
+        .run()
+    }
+    const owned = await env.DB.prepare(
+      "SELECT rule_id,snapshot,account_id,zone_id,worker FROM route_ownership WHERE address=?",
+    )
+      .bind(address)
+      .first<{
+        rule_id: string | null
+        snapshot: string | null
+        account_id: string
+        zone_id: string
+        worker: string
+      }>()
+    if (
+      owned
+        ? !owned.rule_id ||
+          owned.account_id !== row.account_id ||
+          owned.zone_id !== zone ||
+          owned.worker !== row.worker ||
+          view.rules.length !== 1 ||
+          !view.rules[0] ||
+          snapshot(view.rules[0]) !== owned.snapshot
+        : view.rules.length !== 0
+    )
+      throw new Error("External rule")
+
+    if (remove) {
+      async function safeToRemove(check: typeof view) {
+        if (
+          (row.routing && check.settings.status !== "ready") ||
+          (row.sending && !(await verifiedSender(check.senderId)))
+        )
+          throw new Error("Service is not locked and ready")
+      }
+      await safeToRemove(view)
+      const locked = await env.DB.prepare(
+        `UPDATE mail_setups SET status='disconnecting' WHERE domain=? AND lease=?
+         AND EXISTS (SELECT 1 FROM aliases WHERE address=? AND destinations=json_array(?) AND enabled=1
+          AND provider='cloudflare' AND send_api=0 AND send_smtp=0 AND secret IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM aliases WHERE address<>? AND substr(address,instr(address,'@')+1)=?)
+         AND NOT EXISTS (SELECT 1 FROM inbound_rules WHERE domain=?)
+         AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=?)`,
+      )
+        .bind(domain, lease, address, row.destination, address, domain, domain, domain)
+        .run()
+      if (!locked.meta.changes)
+        return conflict(
+          "Disable DMARC collection, restore the original alias and remove additional aliases and rules first.",
+        )
+      row.status = "disconnecting"
+      if (owned) await route("DELETE")
+      async function clean() {
+        const current = await inspect(row)
+        await safeToRemove(current)
+        if (current.rules.length) throw new Error("Another route exists")
+        return current
+      }
+      if (row.routing) {
+        await clean()
+        const started = Date.now()
+        const disabled = await api.remove(routing + "/dns", {})
+        if (!isObject(disabled) || disabled.name !== domain || disabled.enabled !== false)
+          throw new Error("Routing removal unconfirmed")
+        await routingChanged(started)
+        row.settings = row.routing = ""
+        await save()
+      }
+      if (row.sending) {
+        const current = await clean()
+        await api.remove(senders + "/" + current.senderId)
+        row.sender = row.sending = ""
+        await save()
+      }
+      if (row.dmarc) {
+        const current = await clean()
+        const target = dns + "/" + current.records.dmarcId
+        const before = await api.get(target)
+        if (!isObject(before) || snapshot(before) !== row.dmarc) throw new Error("DMARC changed")
+        const removed = await api.remove(target)
+        if (!isObject(removed) || removed.id !== current.records.dmarcId)
+          throw new Error("DMARC removal unconfirmed")
+        row.dmarc = ""
+        await save()
+      }
+      await clean()
+      const deleted = await env.DB.prepare(
+        "DELETE FROM mail_setups WHERE domain=? AND lease=? AND status='disconnecting'",
+      )
+        .bind(domain, lease)
+        .run()
+      if (!deleted.meta.changes) throw new Error("Cleanup interrupted")
+      await record(env, ctx, address, "deleted")
+      return json({ domain, status: "disconnected" })
+    }
+
+    if (!row.dmarc) {
+      const comment = "OwnMX " + row.operation
+      const created = await api.post(dns, {
+        name: "_dmarc." + domain,
+        type: "TXT",
+        content: '"v=DMARC1; p=reject;"',
+        ttl: 1,
+        comment,
+      })
+      if (
+        !isObject(created) ||
+        created.comment !== comment ||
+        !mailInventory(domain, [created]).dmarc
+      )
+        throw new Error("DMARC not confirmed")
+      row.dmarc = snapshot(created)
+      // Give the DNS list time to reflect this write before the next step.
+      row.status = "pending"
+      await save()
+      return result()
+    }
+    if (!row.sending) {
+      if (view.rules.length) throw new Error("Route appeared")
+      const started = Date.now()
+      const created = await api.post(senders, { name: domain })
+      if (
+        !isObject(created) ||
+        !newlyEnabled(created, view.settings, started) ||
+        created.return_path_domain !== "cf-bounce." + domain ||
+        created.dkim_selector !== "cf-bounce"
+      )
+        throw new Error("Unconfirmed new sending domain")
+      identity(created, domain)
+      const records = await inventory({ group: "sending", since: started })
+      if (!records.sending || records.routing || records.dmarc !== row.dmarc)
+        throw new Error("Sending not confirmed")
+      row.sender = snapshot(created)
+      row.sending = records.sending
+      // Resume in a new request with a fresh inventory and subrequest budget.
+      row.status = "pending"
+      await save()
+      return result()
+    }
+    if (!row.routing) {
+      if (view.rules.length) throw new Error("Route appeared")
+      const started = Date.now()
+      const created = await api.post(routing + "/dns", {})
+      const settings = settingsSnapshot(created, domain)
+      const records = await inventory({ group: "routing", since: started })
+      if (!records.routing || records.sending !== row.sending || records.dmarc !== row.dmarc)
+        throw new Error("Routing not confirmed")
+      row.settings = settings
+      row.routing = records.routing
+      await routingChanged(started)
+      await save()
+      view = await inspect(row)
+    }
+    const ready = await verifiedSender(view.senderId)
+    row.status = "pending"
+    if (view.settings.status === "ready") {
+      if (!owned) await route("POST")
+      if (ready) row.status = "active"
+    }
+    await save()
+    return result()
+  } catch {
+    if (row.status !== "disconnecting") {
+      row.status = "review"
+      await env.DB.prepare("UPDATE mail_setups SET status='review' WHERE domain=? AND lease=?")
+        .bind(domain, lease)
+        .run()
+    }
+    return result()
+  } finally {
+    await env.DB.prepare("UPDATE mail_setups SET lease='',expires=0 WHERE domain=? AND lease=?")
+      .bind(domain, lease)
+      .run()
+  }
+}
+
+export async function mailSetup(
+  request: Request,
+  env: Env,
+  token: string,
+  scopes: string[],
+  ctx?: Context,
+) {
+  const url = new URL(request.url)
+  const remove = request.method === "DELETE"
+  if (!remove && request.method !== "POST") return error("Use POST or DELETE.", 405)
+  if (!token || !mailSetupAccess(scopes) || request.headers.get("Origin") !== url.origin)
+    return error("Sign in with email setup permissions.", 403)
+  const worker = workerName(url.hostname)
+  const account = env.CF_ACCOUNT_ID?.toLowerCase()
+  if (!worker || !isCloudflareId(account))
+    return conflict("Use your configured workers.dev origin.")
+  if (url.search || request.headers.get("Content-Type")?.split(";")[0] !== "application/json")
+    return invalidSetup()
+  const input = await jsonValue(request, 2048)
+  if (!isObject(input) || typeof input.domain !== "string" || !validDomain(input.domain))
+    return invalidSetup()
+  const domain = input.domain.toLowerCase()
+  const start = Object.keys(input).length !== 1
+  const address = typeof input.address === "string" ? input.address.toLowerCase() : ""
+  const destination = typeof input.destination === "string" ? input.destination.toLowerCase() : ""
+  if (
+    start &&
+    (remove ||
+      domain.length > 191 ||
+      Object.keys(input).length !== 3 ||
+      !validAddress(address) ||
+      !address.endsWith("@" + domain) ||
+      !validAddress(destination) ||
+      destination.endsWith("@" + domain) ||
+      managed(env, destination))
+  )
+    return invalidSetup()
+  if (start ? domains(env).includes(domain) : !env.importedDomains?.includes(domain))
+    return conflict("Refresh the domain list.")
+  const lease = crypto.randomUUID()
+  try {
+    const api = cloudflare(token)
+    const zone = await api.findZone(account, domain)
+    if (!zone?.active || !zone.full) return conflict("Choose an active Cloudflare DNS zone.")
+    if (start) {
+      if (!(await reserve(env, api, zone.id, account, worker, domain, address, destination, lease)))
+        return conflict(external)
+      env = await withDomains(env)
+      await record(env, ctx, address, "created")
+    } else {
+      const claim = await env.DB.prepare(
+        `UPDATE mail_setups SET lease=?,expires=unixepoch()+120 WHERE domain=? AND account_id=? AND zone_id=? AND worker=?
+         AND expires<=unixepoch() AND (?=1 OR status IN ('review','pending'))
+         AND EXISTS (SELECT 1 FROM aliases WHERE aliases.address=mail_setups.address AND enabled=1
+           AND destinations=json_array(mail_setups.destination) AND provider='cloudflare'
+           AND secret IS NULL AND send_api=0 AND send_smtp=0)`,
+      )
+        .bind(lease, domain, account, zone.id, worker, Number(remove))
+        .run()
+      if (!claim.meta.changes)
+        return conflict("Setup is busy or the domain changed. Refresh and try again.")
+    }
+    const row = await env.DB.prepare("SELECT * FROM mail_setups WHERE domain=? AND lease=?")
+      .bind(domain, lease)
+      .first<Setup>()
+    if (!row) return conflict("Refresh the domain list.")
+    return await execute(request, env, token, scopes, api, row, remove, ctx)
+  } catch {
+    return conflict(external)
+  }
+}

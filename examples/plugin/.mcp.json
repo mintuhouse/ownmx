@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "ownmx": {
+      "url": "https://ownmx.example/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://ownmx.example/oauth/authorize",
+            "tokenUrl": "https://ownmx.example/oauth/token",
+            "resource": "https://ownmx.example/mcp",
+            "client": {
+              "mode": "provided",
+              "clientId": "ownmx-chatgpt",
+              "tokenEndpointAuthMethod": "none"
+            },
+            "baseScopes": ["ownmx:read"]
+          }
+        }
+      }
+    }
+  }
+}

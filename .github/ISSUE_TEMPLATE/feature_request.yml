@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest an improvement to an OwnMX workflow.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep examples fictional. For sensitive reports, follow [SECURITY.md](https://github.com/mintuhouse/ownmx/blob/main/SECURITY.md).
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do?
+      description: Describe where you get stuck and which provider or client is involved.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give a concrete example. Mention any portal, API, CLI or MCP requirements.
+    validations:
+      required: true

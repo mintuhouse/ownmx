@@ -1,0 +1,243 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { rulesApi, resolveRecipient } from "../src/rules.ts"
+import { lookup } from "../src/core.ts"
+import { database } from "./support/sqlite.mjs"
+
+const domain = "example.org"
+const target = "box@example.org"
+const wildcard = {
+  domain,
+  target,
+  kind: "wildcard",
+  pattern: "sales-*",
+  enabled: true,
+  priority: 10,
+}
+const regex = {
+  ...wildcard,
+  kind: "regex",
+  pattern: "^sales-[0-9]+$",
+  target: "orders@example.org",
+}
+const fallback = {
+  ...wildcard,
+  kind: "catchall",
+  pattern: "*",
+  target: "other@example.org",
+  priority: 1,
+}
+
+async function setup(t) {
+  const env = { DB: database(), DOMAINS: "example.org,example.net" }
+  t.after(() => env.DB.close())
+  const aliases = [
+    target,
+    regex.target,
+    fallback.target,
+    "sales-paid@example.org",
+    "sales-paused@example.org",
+    "box@example.net",
+  ]
+  await Promise.all(
+    aliases.map((address) =>
+      env.DB.prepare("INSERT INTO aliases(address,destinations,enabled) VALUES (?, ?, ?)")
+        .bind(address, JSON.stringify(["private@example.com"]), Number(!address.includes("paused")))
+        .run(),
+    ),
+  )
+  function api(path, method = "GET", data, type = "application/json") {
+    return rulesApi(
+      new Request("https://demo.example/api/" + path, {
+        method,
+        headers: { "Content-Type": type },
+        body: JSON.stringify(data),
+      }),
+      env,
+    )
+  }
+  const resolve = async (address) =>
+    (await api("resolve?address=" + encodeURIComponent(address))).json()
+  const list = async () => (await (await api("rules?domain=" + domain)).json()).rules
+  async function add(rule) {
+    const res = await api("rules", "POST", rule)
+    assert.equal(res.status, 201)
+    return (await res.json()).id
+  }
+  return { api, add, resolve, list, env }
+}
+
+test("exact aliases take precedence, patterns sort by priority then creation, catch-all always last", async (t) => {
+  const { api, add, resolve, list, env } = await setup(t)
+  const catchId = await add(fallback)
+  const first = await add({
+    ...wildcard,
+    target: target.toUpperCase(),
+    domain: domain.toUpperCase(),
+  })
+  const second = await add(regex)
+  assert.deepEqual(await list(), [
+    { id: first, ...wildcard },
+    { id: second, ...regex },
+    { id: catchId, ...fallback },
+  ])
+  assert.deepEqual(await resolve("SALES-PAID@EXAMPLE.ORG"), {
+    match: "exact",
+    target: "sales-paid@example.org",
+    enabled: true,
+  })
+  assert.deepEqual(await resolve("sales-paused@example.org"), {
+    match: "exact",
+    target: "sales-paused@example.org",
+    enabled: false,
+  })
+  assert.deepEqual(await resolve("SaLeS-123@example.org"), {
+    match: "wildcard",
+    pattern: wildcard.pattern,
+    target,
+    enabled: true,
+  })
+  assert.deepEqual(await resolve("info+abc@example.org"), {
+    match: "catchall",
+    pattern: "*",
+    target: fallback.target,
+    enabled: true,
+  })
+  assert.equal((await api("rules", "PUT", { ...regex, id: second, priority: 2 })).status, 200)
+  assert.deepEqual(await resolve("sales-1@example.org"), {
+    match: "regex",
+    pattern: regex.pattern,
+    target: regex.target,
+    enabled: true,
+  })
+  assert.equal(await lookup(env, "sales-1@example.org"), null)
+  assert.equal((await api("rules", "PUT", { ...regex, id: second, enabled: false })).status, 200)
+  assert.equal((await resolve("sales-1@example.org")).match, "wildcard")
+  assert.equal((await api("rules", "DELETE", { domain, id: first })).status, 200)
+  assert.equal((await resolve("sales-1@example.org")).match, "catchall")
+  assert.equal((await api("rules", "DELETE", { domain, id: first })).status, 404)
+})
+
+test("paused targets block fallthrough and deleting the target cascades only to its patterns", async (t) => {
+  const { env, add, resolve, list } = await setup(t)
+  await add(wildcard)
+  await add({ ...regex, priority: 3, target })
+  await add(fallback)
+  await env.DB.prepare("UPDATE aliases SET enabled=0 WHERE address=?").bind(target).run()
+  assert.deepEqual(await resolve("sales-4@example.org"), {
+    match: "regex",
+    pattern: regex.pattern,
+    target,
+    enabled: false,
+  })
+  await env.DB.prepare("DELETE FROM aliases WHERE address=?").bind(target).run()
+  assert.deepEqual(
+    (await list()).map((r) => r.kind),
+    ["catchall"],
+  )
+  assert.deepEqual(await resolve("sales-4@example.org"), {
+    match: "catchall",
+    pattern: "*",
+    target: fallback.target,
+    enabled: true,
+  })
+})
+
+test("bad patterns, invalid request shapes and cross-domain references never mutate rules", async (t) => {
+  const { api, env, resolve, add, list } = await setup(t)
+  const id = await add(wildcard)
+  const foreign = { ...wildcard, domain: "example.net", target: "box@example.net" }
+  const invalid = [
+    { priority: 0 },
+    { priority: 10000 },
+    { priority: 1.1 },
+    { priority: "5" },
+    { enabled: 0 },
+    { kind: "unknown" },
+    { pattern: "*" },
+    { pattern: "x@y" },
+    { kind: "regex", pattern: "(?=bad)" },
+    { kind: "catchall", pattern: "x" },
+    { target: "box@example.net" },
+    { target: "outside@example.com" },
+    { domain: "unmanaged.org" },
+    { id },
+    { provider: "cloudflare" },
+    { priority: undefined },
+    { target: null },
+  ]
+  await Promise.all(
+    invalid.map(async (change) => {
+      assert.equal((await api("rules", "POST", { ...wildcard, ...change })).status, 400)
+    }),
+  )
+  assert.equal(
+    (await api("rules", "POST", { ...wildcard, target: "missing@example.org" })).status,
+    404,
+  )
+  assert.equal((await api("rules", "PUT", { ...foreign, id })).status, 404)
+  assert.equal((await api("rules", "DELETE", { domain: foreign.domain, id })).status, 404)
+  assert.equal((await api("rules", "DELETE", { domain, id, extra: true })).status, 400)
+  assert.equal((await api("rules", "PUT", { ...wildcard, id: "1" })).status, 400)
+  assert.deepEqual(await resolve("sales-x@example.net"), {
+    match: "none",
+    target: null,
+    enabled: false,
+  })
+  assert.deepEqual(await resolveRecipient(env, "sales-x@example.com"), {
+    match: "none",
+    alias: null,
+  })
+  assert.deepEqual(await list(), [{ ...wildcard, id }])
+})
+
+test("duplicate patterns and catch-alls are refused, including disabled rules and updates", async (t) => {
+  const { api, add, list } = await setup(t)
+  await add({ ...fallback, enabled: false })
+  assert.equal((await api("rules", "POST", fallback)).status, 409)
+  const id = await add(wildcard)
+  assert.equal(
+    (await api("rules", "POST", { ...wildcard, pattern: "SALES-*", target: regex.target })).status,
+    409,
+  )
+  assert.equal((await api("rules", "PUT", { ...fallback, id })).status, 409)
+  assert.equal((await list()).length, 2)
+})
+
+test("rules API validates query, JSON and method boundaries", async (t) => {
+  const { api } = await setup(t)
+  const paths = [
+    "rules",
+    "rules?domain=unknown.dev",
+    "rules?domain=example.org&domain=example.org",
+    "resolve?address=x",
+    "resolve?address=a@example.org&extra=1",
+    "resolve?address=a..b@example.org",
+    "resolve?address=a@invalid.example",
+  ]
+  await Promise.all(
+    paths.map(async (p) => {
+      assert.equal((await api(p)).status, 400, p)
+    }),
+  )
+  assert.equal((await api("rules", "POST", wildcard, "text/plain")).status, 415)
+  assert.equal((await api("rules", "POST", "a".repeat(5000))).status, 413)
+  assert.equal((await api("rules", "POST")).status, 400)
+  assert.equal((await api("rules", "PATCH", {})).status, 405)
+  assert.equal((await api("resolve", "POST", {})).status, 405)
+})
+
+test("the 50-pattern limit is atomic and independent per domain", async (t) => {
+  const { api, list, add } = await setup(t)
+  const responses = await Promise.all(
+    Array.from({ length: 51 }, (_, i) =>
+      api("rules", "POST", { ...wildcard, pattern: "a" + i + "*" }),
+    ),
+  )
+  assert.equal(responses.filter((r) => r.status === 201).length, 50)
+  assert.equal(responses.filter((r) => r.status === 409).length, 1)
+  const rules = await list()
+  assert.equal(rules.length, 50)
+  assert.equal((await api("rules", "PUT", { ...rules[0], priority: 9999 })).status, 200)
+  await add({ ...wildcard, domain: "example.net", target: "box@example.net" })
+})

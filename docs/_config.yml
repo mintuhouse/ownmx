@@ -1,0 +1,12 @@
+title: OwnMX
+description: Email aliases on your own domain
+url: https://mintuhouse.github.io
+baseurl: /ownmx
+permalink: /:title.html
+optional_front_matter:
+  remove_originals: false
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

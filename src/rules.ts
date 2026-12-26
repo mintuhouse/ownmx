@@ -1,0 +1,151 @@
+import { domains, lookup, managed, readDestinations, type Alias, type Env } from "./core.ts"
+import { error, json, readJson } from "./http.ts"
+import { isObject } from "./json.ts"
+import { compilePattern } from "./pattern.ts"
+import { collector } from "./dmarc.ts"
+
+type Kind = "wildcard" | "regex" | "catchall"
+interface Rule {
+  id: number
+  domain: string
+  kind: Kind
+  pattern: string
+  target: string
+  priority: number
+  enabled: number
+}
+
+async function list(env: Env, domain: string) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM inbound_rules WHERE domain=? ORDER BY kind='catchall', priority, id",
+  )
+    .bind(domain)
+    .all<Rule>()
+  return results
+}
+
+// A paused exact recipient or target is still a match. Never redirect its mail
+// to a less specific rule. Only inbound delivery and the preview use this path.
+export async function resolveRecipient(
+  env: Env,
+  address: string,
+): Promise<{ match: "exact" | Kind | "none"; alias: Alias | null; pattern?: string }> {
+  if (!managed(env, address)) return { match: "none", alias: null }
+  const alias = await lookup(env, address)
+  if (alias) return { match: "exact", alias }
+  const at = address.indexOf("@")
+  const rules = await list(env, address.slice(at + 1).toLowerCase())
+  const local = address.slice(0, at)
+  const rule = rules.find((r) => r.enabled && compilePattern(r.kind, r.pattern)?.(local))
+  return rule
+    ? { match: rule.kind, pattern: rule.pattern, alias: await lookup(env, rule.target) }
+    : { match: "none", alias: null }
+}
+
+export async function previewRecipient(env: Env, address: string) {
+  if (await collector(env, address))
+    return { match: "dmarc", target: null, enabled: true, blocked: undefined }
+  const { match, pattern, alias } = await resolveRecipient(env, address)
+  const loop = alias?.enabled && readDestinations(alias).some((to) => managed(env, to))
+  return {
+    match,
+    pattern,
+    blocked: loop ? ("loop" as const) : undefined,
+    target: alias?.address ?? null,
+    enabled: !!alias?.enabled,
+  }
+}
+
+export async function rulesApi(request: Request, env: Env): Promise<Response> {
+  const { pathname, searchParams } = new URL(request.url)
+  const method = request.method
+  if (pathname === "/api/resolve") {
+    if (method !== "GET") return error("Use GET.", 405)
+    const address = searchParams.get("address")
+    if (searchParams.size !== 1 || !address || !managed(env, address))
+      return error("Provide one valid recipient on a managed domain.")
+    return json(await previewRecipient(env, address))
+  }
+  if (pathname !== "/api/rules") return error("Not found.", 404)
+  if (method === "GET") {
+    const domain = searchParams.get("domain")?.toLowerCase()
+    if (searchParams.size !== 1 || !domain || !domains(env).includes(domain))
+      return error("Select one managed domain.")
+    const rules = await list(env, domain)
+    return json({
+      rules: rules.map(({ id, kind, pattern, target, priority, enabled }) => ({
+        id,
+        domain,
+        kind,
+        pattern,
+        target,
+        priority,
+        enabled: !!enabled,
+      })),
+    })
+  }
+  if (!["POST", "PUT", "DELETE"].includes(method)) return error("Unsupported method.", 405)
+  if (searchParams.size) return error("Use the request body for changes.")
+  if (
+    request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
+  )
+    return error("JSON required.", 415)
+  const { value: input, status } = await readJson(request, 4096)
+  if (status === 413) return error("Invalid or oversized request.", 413)
+  if (status === 400) return error("Invalid JSON.")
+  if (!isObject(input) || typeof input.domain !== "string") return error("Select a domain.")
+  const domain = input.domain.toLowerCase()
+  if (!domains(env).includes(domain)) return error("Select a managed domain.")
+  const { id, kind, pattern, priority, enabled } = input
+  if (method !== "POST" && (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1))
+    return error("Provide a valid rule ID.")
+  if (method === "DELETE") {
+    if (Object.keys(input).length !== 2) return error("Only domain and id are required.")
+    const result = await env.DB.prepare("DELETE FROM inbound_rules WHERE id=? AND domain=?")
+      .bind(Number(id), domain)
+      .run()
+    return result.meta.changes ? json({}) : error("Rule not found.", 404)
+  }
+  if (
+    Object.keys(input).length !== (method === "POST" ? 6 : 7) ||
+    (kind !== "wildcard" && kind !== "regex" && kind !== "catchall") ||
+    typeof pattern !== "string" ||
+    !compilePattern(kind, pattern)
+  )
+    return error("Check the rule fields and pattern syntax.")
+  if (
+    typeof priority !== "number" ||
+    !Number.isInteger(priority) ||
+    priority < 1 ||
+    priority > 9999 ||
+    typeof enabled !== "boolean"
+  )
+    return error("Provide an enabled flag and a priority from 1 to 9999.")
+  if (
+    typeof input.target !== "string" ||
+    !managed(env, input.target) ||
+    !input.target.toLowerCase().endsWith("@" + domain)
+  )
+    return error("Choose an alias on the same domain.")
+  const target = input.target.toLowerCase()
+  // Check the target and cap in the same statement as the write, including
+  // when multiple admins submit changes concurrently.
+  const statement =
+    method === "POST"
+      ? env.DB.prepare(
+          `INSERT INTO inbound_rules(domain, kind, pattern, target, priority, enabled)
+       SELECT ?, ?, ?, address, ?, ? FROM aliases
+       WHERE address=? AND (SELECT count(*) FROM inbound_rules WHERE domain=?) < 50
+       ON CONFLICT DO NOTHING RETURNING id`,
+        ).bind(domain, kind, pattern, priority, Number(enabled), target, domain)
+      : env.DB.prepare(
+          `UPDATE OR IGNORE inbound_rules SET kind=?, pattern=?, target=?, priority=?, enabled=?
+       WHERE id=? AND domain=? AND EXISTS (SELECT 1 FROM aliases WHERE address=?) RETURNING id`,
+        ).bind(kind, pattern, target, priority, Number(enabled), Number(id), domain, target)
+  const saved = await statement.first<{ id: number }>()
+  if (saved) return json(saved, method === "POST" ? 201 : 200)
+  if (!(await lookup(env, target))) return error("Target alias not found.", 404)
+  if (method === "PUT" && !(await list(env, domain)).some((r) => r.id === id))
+    return error("Rule not found.", 404)
+  return error("Check for a duplicate pattern or the 50-rule limit for this domain.", 409)
+}

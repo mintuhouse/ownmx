@@ -1,0 +1,31 @@
+name: Bug report
+description: Report unexpected behavior in OwnMX.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For possible vulnerabilities, follow [SECURITY.md](https://github.com/mintuhouse/ownmx/blob/main/SECURITY.md).
+        This issue is public. Use example.com addresses and omit credentials, account IDs, messages, raw headers and callback URLs.
+        Keep DMARC reports, source IPs and admin state dumps private.
+  - type: input
+    id: setup
+    attributes:
+      label: Version and setup
+      description: Include the commit if known, preview mode or Worker, and relevant client or provider. For sending problems, specify direct provider SMTP, OwnMX SMTP or the API.
+      placeholder: Cloudflare Worker, Gmail using direct SES SMTP
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the smallest set of steps with fictional data.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: Include a redacted error or status code if useful.
+    validations:
+      required: true

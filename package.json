@@ -1,0 +1,40 @@
+{
+  "name": "ownmx",
+  "private": true,
+  "description": "Email forwarding and SMTP submission for your domains on a single Cloudflare Worker",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mintuhouse/ownmx.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "deploy:check": "node scripts/deploy-check.mjs",
+    "deploy": "npm run deploy:check && npx --yes wrangler@4.169.0 d1 migrations apply DB --remote --config wrangler.toml && npx --yes wrangler@4.169.0 deploy --config wrangler.toml",
+    "test": "node --test test/*.test.mjs",
+    "check": "vp check --deny-warnings --continue-on-error && npm run knip",
+    "lint": "vp lint --deny-warnings",
+    "format": "vp fmt",
+    "typecheck": "vp check --no-fmt --no-lint",
+    "knip": "knip --treat-config-hints-as-errors && knip --strict --include files,dependencies,unlisted,unresolved --treat-config-hints-as-errors"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "knip": "6.58.0",
+    "vite-plus": "1.12.0"
+  },
+  "engines": {
+    "node": ">=24.12"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Create a fresh D1 database for OwnMX settings, routes and events."
+      },
+      "SESSION_SECRET": {
+        "description": "Generate a unique secret with `openssl rand -hex 32` and save it in your password manager. Keep this value for future deployments."
+      }
+    }
+  }
+}

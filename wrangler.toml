@@ -1,0 +1,18 @@
+# Public Deploy to Cloudflare template. Cloudflare replaces the D1 ID in the copy.
+# For a manual installation use scripts/init.mjs and your private wrangler.jsonc.
+name = "ownmx"
+main = "src/index.ts"
+compatibility_date = "2026-12-16"
+keep_vars = true
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[assets]
+directory = "./public"
+run_worker_first = ["/api/*", "/mcp", "/.well-known/*", "/oauth/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ownmx"
+database_id = "00000000-0000-0000-0000-000000000000"

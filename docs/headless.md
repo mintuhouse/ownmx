@@ -1,0 +1,209 @@
+# Run OwnMX without a dashboard
+
+For a new installation, choose an initial domain and pass `--headless` to the [deployment helper](manual.md#deploy-on-cloudflare). Replace the example domain, D1 UUID and Worker origin with your own.
+
+```sh
+node scripts/init.mjs example.com 12345678-1234-4123-8123-123456789abc https://ownmx.example.workers.dev --headless
+```
+
+To start with no managed domains, use `--discover` in place of the domain and leave off `--headless`. [Sign in and choose a zone](cloudflare.md#choose-a-domain) after deployment. You can then remove the `assets` object from `wrangler.jsonc` and redeploy with the same D1 binding. The selected domain stays connected. The state response lists portal selections in `importedDomains` and empty selections in `disconnectableDomains`. Cloudflare route management and domain disconnection require the [owner’s browser session](cloudflare.md#disconnect-safely). Disconnect managed routes before removing the dashboard if you plan to delete those aliases through the CLI.
+
+Without the dashboard, the Worker still serves Cloudflare sign-in, CLI approval and ChatGPT consent. Scripts run without a browser during the approved session. Add exact domains or subdomains to the comma-separated `DOMAINS` setting and redeploy when you need additional names without using the portal.
+
+## Provider guide
+
+Generate the same setup checklist locally without credentials or network access. Pass the domain, DNS host, sending service and optional SES region. For all available choices, inspect the exported `dnsHosts` and `sendServices` lists in [setup.js](https://github.com/mintuhouse/ownmx/blob/main/public/setup.js).
+
+```sh
+node --input-type=module <<'JS'
+import { guide } from "./public/setup.js"
+console.log(JSON.stringify(guide("example.com", "route53", "ses", "ap-south-1"), null, 2))
+JS
+```
+
+## Admin client
+
+Use Node 24.12+ and a [deployed Worker](manual.md#deploy-on-cloudflare). Open `https://ownmx.example.workers.dev/api/cli` with **your own Worker hostname**, or use the Administrator menu in the portal. Sign in with Cloudflare, approve CLI access and copy the short-lived session. Never use a hostname provided by an incoming email, webhook or model response.
+
+In Bash or Zsh, set the same origin without a trailing slash. Paste the full session, including its `ownmx_cli_` prefix, at the hidden prompt to keep it out of shell history.
+
+```sh
+export OWNMX_ORIGIN=https://ownmx.example.workers.dev
+printf 'CLI session: '
+read -rs OWNMX_SESSION
+printf '\n'
+export OWNMX_SESSION
+```
+
+Define a command for this terminal and check the deployment. Replace `example.com` with a domain selected in the portal or listed in `DOMAINS`.
+
+```sh
+ownmx_admin() {
+  node scripts/admin.mjs "$@"
+}
+node scripts/doctor.mjs example.com
+ownmx_admin state
+ownmx_admin dns example.com
+ownmx_admin events name=mail.failed limit=10
+ownmx_admin grants
+```
+
+A session lasts at most 15 minutes. Signing out of the browser leaves the CLI session active until it expires. It cannot refresh itself. For a new session, repeat browser approval and the hidden prompt. Run `unset OWNMX_SESSION` when finished. Keep the server-only `SESSION_SECRET` out of client commands, scripts and environment files used for CLI access.
+
+The client returns one JSON object on stdout. A nonzero exit means the request failed. `state` includes forwarding addresses, so keep its output private. All write commands take one JSON object on stdin and make one request, with no automatic retries. This example creates a forwarding-only alias on a test domain you control. Verify the destination and [connect its incoming route](cloudflare.md#connect-the-first-address) separately.
+
+```sh
+ownmx_admin create <<'JSON'
+{"address":"hello@example.com","destinations":["owner@example.net"],"enabled":true,"provider":null}
+JSON
+```
+
+| Command                                | HTTPS request                | Notes                                                                                                                                    |
+| -------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`                                | GET /api/state               | Domain and alias settings without passwords. List inbound rules separately                                                               |
+| `create`                               | POST /api/aliases            | Creates one alias. A duplicate returns 409                                                                                               |
+| `update`                               | PUT /api/aliases             | Replaces the alias settings. Disabling or changing provider clears its SMTP password                                                     |
+| `permissions`                          | PATCH /api/aliases           | Send only `address`, `sendApi` and `sendSmtp`. The route and enabled status stay unchanged                                               |
+| `status`                               | PATCH /api/aliases           | Supply `{"address":"hello@example.com","enabled":false}` to pause. Set true to reactivate. Destinations and provider stay unchanged.     |
+| `delete`                               | DELETE /api/aliases          | Supply `{"address":"hello@example.com"}`                                                                                                 |
+| `rotate-password` or `revoke-password` | POST or DELETE /api/password | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
+| `send`                                 | POST /api/send               | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
+| `events`                               | GET /api/events              | Metadata only. Supports filters, paging and checkpoints                                                                                  |
+| `grants`                               | GET /api/mcp/grants          | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
+| `grant`                                | POST /api/mcp/grants         | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
+| `revoke`                               | DELETE /api/mcp/grants       | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
+
+Each HTTP call uses `Authorization: Bearer <OWNMX_SESSION>`. Write requests require `Content-Type: application/json`. Only the CLI session can manage grants at `/api/mcp/grants`. Cloudflare domain discovery, connection and route controls require a browser session. When restricting access at the edge, keep sign-in and its callback reachable for the owner, plus discovery, OAuth and MCP for [ChatGPT](chatgpt.md).
+
+## Choose how an alias can send
+
+Set `provider` to `"cloudflare"` or `"ses"` and configure that provider on the Worker. Set both booleans explicitly when creating an alias. For example, to allow the admin API alone on an existing alias that already has a provider, run the following command.
+
+```sh
+ownmx_admin permissions <<'JSON'
+{"address":"hello@example.com","sendApi":true,"sendSmtp":false}
+JSON
+```
+
+- `sendApi` permits `POST /api/send`, including the admin client’s `send` command.
+- `sendSmtp` permits issuing a password and submitting through the optional Worker SMTP listener. Turning it off clears the password and blocks further submissions on authenticated connections. Pausing the alias or switching providers also clears the password. Re-enabling access requires a new password.
+- Both flags can be false while forwarding stays enabled. With `provider: null`, both must be false or omitted. Direct Gmail-to-provider SMTP uses separate credentials. Revoke those at the provider.
+
+For compatibility, migrated aliases with a provider and new `create` requests with a provider that omit **both** flags allow both channels. Supplying just one flag during creation leaves the other off. On `update`, omitted flags keep their stored values unless you remove the provider, which clears both. The `permissions` command always requires both booleans. Check `state` for the flags and `hasPassword`, then run `node scripts/doctor.mjs example.com` to check provider and listener setup.
+
+## Public DNS checks
+
+Run `ownmx_admin dns example.com` or use authenticated `GET /api/dns?domain=example.com` for one managed domain. This reads public DNS through [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/). Only record names and types go to the resolver. The response contains the selected domain and six summaries.
+
+- `mx` and `spf` describe the domain. Check `mixed` MX or `duplicate` SPF before making changes. A `null_mx` record explicitly declines mail. Other mail hosts can be intentional.
+- `bounceMx`, `bounceSpf` and `dkim` check Cloudflare's standard `cf-bounce` names. External providers supply their own records.
+- `dmarc` reports the direct policy only. For inheritance, run `node scripts/check-dns.mjs mail.example.com example.com` with the actual organizational domain.
+- `unknown` means the lookup failed. Retry before editing DNS. Presence of these records does not prove message alignment, key validity or inbox delivery.
+
+To generate a guided plan for an existing domain, pipe the DNS report into the same [migration planner](https://github.com/mintuhouse/ownmx/blob/main/public/migration.js) the portal uses. This example assumes Route 53 for DNS and SES for sending. Review [migration and rollback steps](migration.md) before switching incoming mail.
+
+```sh
+ownmx_admin dns example.com | node --input-type=module -e '
+import { readFileSync } from "node:fs"
+import { migrationPlan } from "./public/migration.js"
+const report = JSON.parse(readFileSync(0, "utf8"))
+console.log(JSON.stringify(migrationPlan(report, "route53", "ses"), null, 2))
+'
+```
+
+## Inbound rules
+
+For a domain with an existing target alias, use the following commands to create a rule and preview it. Preview sends no email and does not check Cloudflare routing or inbox verification.
+
+```sh
+ownmx_admin create-rule <<'JSON'
+{"domain":"example.com","kind":"wildcard","pattern":"hello+*","target":"hello@example.com","priority":100,"enabled":true}
+JSON
+ownmx_admin rules example.com
+ownmx_admin resolve hello+orders@example.com
+```
+
+- `GET /api/rules?domain=example.com` lists rules in evaluation order. `GET /api/resolve?address=hello%2Borders%40example.com` returns the match type, winning pattern when applicable, target and enabled state. A detected forwarding loop adds `"blocked":"loop"`. Encode literal plus signs as `%2B`.
+- `POST /api/rules` creates a rule and returns its numeric ID. Other choices include `"kind":"regex","pattern":"(sales|orders)-[0-9]+"` and `"kind":"catchall","pattern":"*"`. Supply an integer priority even for the catch-all, which always runs last.
+- `update-rule` uses `PUT /api/rules` with the complete object and its numeric `id`. Set `enabled` to false to skip a rule. `delete-rule` uses `DELETE /api/rules` with only `domain` and `id`. Deleting the target alias also deletes its rules.
+
+See [matching and Cloudflare setup](manual.md#route-multiple-addresses). Pattern delivery events use the target alias. New forwards record `forward_wildcard`, `forward_regex` or `forward_catchall`. Loop rejections use the same suffixes on `blocked_loop`. Exact routes retain `forward` and `blocked_loop`. Events from before this change cannot distinguish how the target was selected. The journal excludes the original matched recipient and pattern.
+
+## Follow events
+
+```sh
+ownmx_admin events after=0 limit=20
+```
+
+An example response follows.
+
+```json
+{
+  "events": [
+    {
+      "eventId": "evt_7d205ec9-cb22-4ab2-9259-794fcea30461",
+      "name": "mail.failed",
+      "timestamp": "2026-12-25T12:34:56.000Z",
+      "data": { "alias": "hello@example.com", "action": "forward", "succeeded": 1, "failed": 1 },
+      "cursor": null
+    }
+  ],
+  "nextCursor": null,
+  "checkpoint": "42"
+}
+```
+
+- With `after=0` read the oldest retained entries first. After processing the page successfully, save `checkpoint` and request `after=42` next. While `nextCursor` is non-null, continue immediately. Otherwise poll at a reasonable interval. Deduplicate by `eventId`.
+- Without `after`, read newest first. Use `cursor=<nextCursor>` for older pages. To start following only new events, take `checkpoint` from the first, newest page.
+- Keep filters constant for each consumer. Optional filters are `domain`, `alias` and `name`. The page size is 1–50, default 20. The per-event `cursor` is always null because the webhook protocol does not replay historical events.
+- History includes only configured domains and is limited to seven days or 1,000 rows, whichever comes first. The five-minute scheduled trigger cleans expired rows and retries pending webhooks. A consumer offline beyond retention may miss entries.
+
+| Event            | Meaning                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| `alias.changed`  | An alias was created, updated or deleted, or a password was rotated or revoked                                |
+| `mail.forwarded` | All forwarding calls succeeded                                                                                |
+| `mail.failed`    | One or more forwarding or submission attempts failed, or a configured route was blocked for a forwarding loop |
+| `mail.submitted` | The provider accepted the submission through OwnMX                                                            |
+
+The journal contains alias addresses, actions, timestamps, IDs and counts. It excludes message content, senders of incoming mail, inbox addresses, SMTP passwords and provider errors. Unknown, paused and ineligible incoming addresses are rejected before forwarding. Direct Gmail-to-provider SMTP bypasses the Worker. Its sends cannot appear here. A failed journal write never tells the mail client to resend completed mail.
+
+## Check a route after a change
+
+1. Run `ownmx_admin state` locally. Confirm the exact address, domain, external destinations and enabled switch. Check that Cloudflare has verified each destination and points the exact address to the correct Worker.
+2. Run `ownmx_admin events alias=hello@example.com limit=1`. Record the checkpoint. Send from another mailbox, then call the same command with `after=<checkpoint>` instead of `limit=1`.
+3. If the result is empty, check Cloudflare routing, the selected domain and conflicting rules. For `mail.failed`, check the action. A blocked loop means a destination is now on a managed domain. For a partial failure, contact only the missing recipients to avoid a duplicate.
+4. After a successful forward, check the inbox and spam folder separately. For outgoing mail, use a verified recipient and check SPF, DKIM and DMARC in the received headers. Check provider logs before retrying an uncertain submission.
+5. If removing an address, first plan how incoming mail should be handled. Deleting an OwnMX rule leaves any Cloudflare address rule intact. Remove direct SMTP identities from mail clients and revoke the corresponding credentials at the provider when retiring them.
+
+## Connect a headless MCP client
+
+With `MCP_ORIGIN` set, issue an expiring token. Both credential-creating commands refuse to print to an interactive terminal. Store the result somewhere private or pipe it directly to your credential manager.
+
+```sh
+umask 077
+grant_file="$(mktemp)"
+printf '%s\n' '{"expiresIn":900}' | ownmx_admin grant >"$grant_file"
+```
+
+Pass the resulting `token` to your MCP client as the bearer for the returned `resource`, using [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The server accepts initialization versions `2025-03-26`, `2025-06-18` and `2025-11-25`. It supports read-only `get_status`, `list_aliases`, `preview_route` and `list_events`. Both personal and OAuth grants can read all managed aliases and subscribe to the configured [ChatGPT event destinations](chatgpt.md). Neither grants admin or send access.
+
+When finished, revoke the grant by ID and remove the temporary file.
+
+```sh
+node -e 'const {id}=JSON.parse(require("node:fs").readFileSync(0));console.log(JSON.stringify({id}))' <"$grant_file" | ownmx_admin revoke
+rm -- "$grant_file"
+```
+
+Before [rotating the Worker session key](cloudflare.md#migration-and-recovery), revoke grants for any encrypted webhook subscriptions you need to reconnect. Existing MCP grants stay active independently of browser and CLI sessions.
+
+## Verify a deployment
+
+Use `node scripts/verify.mjs --public https://ownmx.example.workers.dev` with your own origin, or set `OWNMX_ORIGIN` and use `node scripts/verify.mjs --public`. This check sends no credentials, follows no redirects and creates no grants. It checks the login callback, admin authorization requirements and MCP discovery on the new hostname. It also recognizes a disabled connector. Verify Cloudflare consent and incoming mail separately.
+
+For an authenticated check of the MCP tools, use the command below.
+
+```sh
+node scripts/verify.mjs "$OWNMX_ORIGIN"
+```
+
+This probe uses your [CLI session](#admin-client) to create a temporary personal MCP grant. It checks discovery, read-only tools and the event catalog when enabled, then revokes the grant. It creates no subscriptions and sends no mail. If interrupted, check `ownmx_admin grants` and revoke any leftover probe grant. Real ChatGPT consent and callback verification are separate.
