@@ -78,9 +78,15 @@
             poster="assets/setup.jpg"
             src="assets/domain.mp4"
           >
+            <track
+              kind="captions"
+              srclang="en"
+              label="English · AI narration"
+              src="assets/domain.vtt"
+            />
             <a href="assets/domain.mp4">Download the new domain demo</a>
           </video>
-          <figcaption>New domain · Sample data · Silent with on-screen instructions</figcaption>
+          <figcaption>New domain · Sample data · AI narration · English captions</figcaption>
           <details>
             <summary>Read the steps</summary>
             <ol>
@@ -94,7 +100,8 @@
                 Wait for Cloudflare Email Routing to show Enabled. Send from another mailbox and
                 check the destination inbox.
               </li>
-              <li>Choose Disconnect email, confirm and review DNS again.</li>
+              <li>Choose Disconnect email, review the changes and confirm.</li>
+              <li>Review DNS again to confirm the sample domain’s mail records are empty.</li>
             </ol>
           </details>
         </figure>
@@ -109,11 +116,15 @@
             poster="assets/route.jpg"
             src="assets/route.mp4"
           >
+            <track
+              kind="captions"
+              srclang="en"
+              label="English · AI narration"
+              src="assets/route.vtt"
+            />
             <a href="assets/route.mp4">Download the existing domain demo</a>
           </video>
-          <figcaption>
-            Existing domain · Sample data · Silent with on-screen instructions
-          </figcaption>
+          <figcaption>Existing domain · Sample data · AI narration · English captions</figcaption>
           <details>
             <summary>Read the steps</summary>
             <ol>
@@ -121,6 +132,7 @@
               <li>Choose Connect domain. DNS stays as it is.</li>
               <li>Enter news, choose a verified inbox and create the alias.</li>
               <li>For an empty route, choose Connect route. Leave existing rules alone.</li>
+              <li>Look for Managed by OwnMX to identify the new rule.</li>
               <li>Disconnect route removes the rule OwnMX created. The alias stays saved.</li>
             </ol>
           </details>

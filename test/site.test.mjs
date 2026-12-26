@@ -36,7 +36,7 @@ test("Markdown links and section references resolve from the checkout", () => {
   }
 })
 
-test("the public site links every guide and ships sample videos with written steps", () => {
+test("the public site links every guide and serves its local assets", () => {
   for (const file of guides) {
     assert.ok(layout.includes('href="' + file.replace(/\.md$/, ".html") + '"'), file)
   }
@@ -51,6 +51,9 @@ test("the public site links every guide and ships sample videos with written ste
         href,
       )
   }
+})
+
+test("each narrated demo has English captions and written steps for all six scenes", () => {
   assert.equal((home.match(/<figure /g) || []).length, 2)
   for (const [figure] of home.matchAll(/<figure [\s\S]*?<\/figure>/g)) {
     const source = /src="(assets\/\w+\.mp4)"/.exec(figure)?.[1]
@@ -58,7 +61,26 @@ test("the public site links every guide and ships sample videos with written ste
     const movie = readFileSync(new URL("docs/" + source, root))
     assert.equal(movie.toString("ascii", 4, 8), "ftyp")
     assert.ok(movie.includes("moov") && movie.includes("mdat"))
-    assert.match(figure, /<ol>/)
+    assert.ok(movie.includes("soun") && movie.includes("mp4a"), source)
+    assert.match(figure, /<figcaption>[^<]*AI narration/)
+    assert.equal((figure.match(/<li>/g) || []).length, 6)
     assert.match(figure, /controls/)
+    const captions = source.replace(/\.mp4$/, ".vtt")
+    const track = /<track\b[^>]*>/.exec(figure)?.[0]
+    assert.ok(track?.includes('src="' + captions + '"'))
+    assert.match(track, /kind="captions"/)
+    assert.match(track, /srclang="en"/)
+    const [header, ...cues] = read("docs/" + captions)
+      .trim()
+      .split(/\r?\n\r?\n/)
+    assert.equal(header, "WEBVTT")
+    assert.equal(cues.length, 6)
+    for (const [index, cue] of cues.entries()) {
+      const times = /^00:00:(\d\d\.\d{3}) --> 00:00:(\d\d\.\d{3})[^\n]*\n\S/.exec(cue)
+      assert.ok(times, cue)
+      const start = Number(times[1])
+      const end = Number(times[2])
+      assert.ok(index * 5 <= start && start < end && end <= (index + 1) * 5, cue)
+    }
   }
 })

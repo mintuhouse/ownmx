@@ -13,7 +13,9 @@ Already running OwnMX? Follow the [upgrade checklist](cloudflare.md#upgrade-an-e
 3. Generate a fresh `SESSION_SECRET` with `openssl rand -hex 32` or a password manager. Save it privately, then paste it into the secret field. Keep it for future deployments.
 4. Leave the build command blank and confirm **Deploy command** is `npm run deploy`. Disable preview builds unless you need them. Choose **Deploy**. When the build finishes, open the production URL ending in `.workers.dev`.
 
-**GitHub authorization expired?** Check [GitHub’s installed apps](https://github.com/settings/installations) and [authorized apps](https://github.com/settings/apps/authorizations) separately. A connection limited to selected repositories may not be able to create a new one. For a deployment without repository access, use the [manual steps](quickstart.md#deploy-on-cloudflare). Uninstalling the app can interrupt other builds.
+**GitHub authorization expired?** Check whether GitHub created a copy before retrying. If Cloudflare offers **New GitHub connection**, sign in to GitHub and authorize **Cloudflare Workers and Pages**. If you land on **Select a repository**, reopen the deploy button above.
+
+If the warning returns, check [your user authorization](https://github.com/settings/apps/authorizations) and [the app’s repository access](https://github.com/settings/installations) separately. Seeing existing repositories doesn’t guarantee Cloudflare can create a new one. [Reinstalling the app](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/#reinstall-the-cloudflare-github-app) can interrupt other builds. The [manual steps](quickstart.md#deploy-on-cloudflare) leave your GitHub connection alone.
 
 The [Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) copies the repository and fills in the database ID in `wrangler.toml`. [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) runs pending D1 migrations before publishing the Worker. Future pushes to **your copy’s production branch** can deploy automatically. Review who can push to it.
 

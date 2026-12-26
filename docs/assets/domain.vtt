@@ -1,0 +1,24 @@
+WEBVTT
+
+00:00:00.292 --> 00:00:04.711 line:4%
+Pick a domain that doesn’t handle mail,
+and review its DNS.
+
+00:00:05.226 --> 00:00:09.559 line:4%
+Check your inbox and DMARC policy
+before you activate email.
+
+00:00:10.187 --> 00:00:14.763 line:4%
+Look for a verified inbox
+and a route managed by OwnMX.
+
+00:00:15.293 --> 00:00:19.259 line:4%
+Once routing is enabled,
+test from a different mailbox.
+
+00:00:20.256 --> 00:00:24.762 line:4%
+To undo setup, review the changes
+and choose Disconnect email.
+
+00:00:25.203 --> 00:00:29.083 line:4%
+Check DNS again to see what’s left.

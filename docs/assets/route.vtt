@@ -1,0 +1,24 @@
+WEBVTT
+
+00:00:00.286 --> 00:00:04.483 line:4%
+Already getting mail?
+Review your domain’s DNS first.
+
+00:00:05.239 --> 00:00:09.342 line:4%
+Connect the domain.
+This step leaves your records alone.
+
+00:00:10.259 --> 00:00:14.217 line:4%
+Name the alias
+and choose a verified inbox.
+
+00:00:15.306 --> 00:00:18.943 line:4%
+Connect the route only if it’s empty.
+
+00:00:20.271 --> 00:00:24.520 line:4%
+The managed label tells you
+which rule OwnMX created.
+
+00:00:25.275 --> 00:00:29.387 line:4%
+Disconnect the route, and your alias
+stays saved for later.
