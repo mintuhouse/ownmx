@@ -1,7 +1,7 @@
 {
   "entry": [
     "src/index.ts!",
-    "public/app.js!",
+    "public/start.js!",
     "docs/assets/site.js",
     "dev.mjs",
     "scripts/{ai-ui.js,build-ui.mjs}",

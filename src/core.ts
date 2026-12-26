@@ -60,7 +60,7 @@ export async function lookup(env: Env, address: string) {
     .first()
 }
 
-export function readDestinations(row: Alias) {
+export function readDestinations(row: Pick<Alias, "destinations">) {
   const parsed: unknown = JSON.parse(row.destinations)
   if (!isStringList(parsed) || !parsed.length || !parsed.every(validAddress))
     throw new Error("Invalid destinations")

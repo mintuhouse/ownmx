@@ -9,6 +9,7 @@ import {
   domainCatalog,
   describe,
   eventCounts,
+  eventAdvice,
   routeCheck,
   routePresentation,
   parseTargets,
@@ -185,4 +186,13 @@ test("the delivery test needs its own API permission and a configured Worker pro
     { provider: "cloudflare" },
   ])
     assert.equal(canTestSending({ ...sending, ...disabled }, providers), false)
+})
+
+test("event guidance separates provider acceptance, partial sends and loop protection", () => {
+  assert.match(eventAdvice(event("submit")), /confirm receipt/)
+  assert.match(eventAdvice(event("submit", 1)), /duplicates/)
+  assert.match(eventAdvice(event("submit", 2)), /suppression/)
+  assert.match(eventAdvice(event("blocked_loop_regex", 2)), /forwarding loop/)
+  assert.match(eventAdvice(event("forward_wildcard", 1)), /duplicates/)
+  assert.equal(routeCheck(alias, [event("forward", 1)]).help, eventAdvice(event("forward", 1)))
 })

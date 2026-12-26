@@ -1,0 +1,139 @@
+import { $, btn, icon, esc, copyValue } from "./ui.js"
+
+const main = $("#main")
+const guide = "https://mintuhouse.github.io/ownmx/deploy.html#2-set-up-owner-sign-in"
+let workspace
+
+async function api(path, method = "GET", body) {
+  const headers = { "Content-Type": "application/json" }
+  const response = await fetch("/api/" + path, {
+    method,
+    headers,
+    body: JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(path === "cloudflare/mail" ? 90000 : 30000),
+  })
+  if (response.status === 401) {
+    login(workspace ? "Your session expired. Sign in again to continue." : "")
+    throw new Error("Sign in to continue.")
+  }
+  const data = await response.json().catch(() => {
+    throw new Error("Unexpected response. Refresh to check the current state.")
+  })
+  if (path === "state" && response.status === 503 && ["client", "owner"].includes(data?.setup)) {
+    finishSetup(data.setup)
+    throw new Error("Waiting for Worker configuration.")
+  }
+  if (!response.ok) throw new Error(data.error)
+  return data
+}
+
+function signInProblem() {
+  const params = new URLSearchParams(location.search)
+  if (params.get("signin") !== "denied") return ""
+  history.replaceState(null, "", location.pathname + location.hash)
+  switch (params.get("step")) {
+    case "owner":
+      return "This Cloudflare user doesn’t match CF_ADMIN_ID. Sign in as the owner or check the user ID in Worker settings."
+    case "account":
+      return "Check CF_ACCOUNT_ID and allow access to at least one zone in that account."
+    case "browser":
+    case "state":
+      return "The sign-in link expired or the browser lost its cookie. Start again in this tab with cookies enabled."
+    case "consent":
+      return "Cloudflare didn’t grant access. Check the permissions registered on the private client, then try again."
+    case "identity":
+      return "Cloudflare couldn’t verify your identity. Check that the OAuth client has User Details read access."
+    default:
+      return "Cloudflare sign-in failed. Check the client ID, callback URL and PKCE settings before trying again."
+  }
+}
+
+function login(message = "") {
+  workspace?.clearSession()
+  document.title = "Admin sign in · OwnMX"
+  const problem = signInProblem() || message
+  const page = /^#(aliases|destinations|rules|sending|setup|domains|activity|dmarc)$/.test(
+    location.hash,
+  )
+    ? location.hash
+    : "#aliases"
+  main.innerHTML = `<section class="login panel sign-in">
+    <h1>Sign in to OwnMX</h1>
+    ${problem ? '<p role="alert">' + esc(problem) + "</p>" : ""}
+    <p>Use the Cloudflare account that manages this installation.</p>
+    <a href="/api/cloudflare/login?returnTo=${encodeURIComponent("/" + page)}" class="primary">Sign in with Cloudflare ${icon("arrow")}</a>
+    <a href="${guide}" target="_blank" rel="noreferrer">Deployment guide ${icon("external", 14)}</a>
+  </section>`
+}
+
+function field(label, value, action) {
+  return `<div class="install-field"><label>${label}<input readonly value="${esc(value)}"></label>
+      <button type="button" aria-label="${action}">Copy</button></div>`
+}
+
+function finishSetup(step) {
+  workspace?.clearSession()
+  document.title = "Finish setup · OwnMX"
+  const problem = signInProblem()
+  const owner = step === "owner"
+  const worker =
+    '<a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages ↗</a>'
+  const settings = `In ${worker}, open your Worker and go to <strong>Settings → Variables and Secrets</strong>.`
+  const clientSteps = `<p>Keep this tab open on the production Worker URL. Sign-in setup leaves your mail alone.</p>
+    <h2>1. Create a private client</h2>
+    <p>Open <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noreferrer">OAuth clients ↗</a> in Cloudflare. Choose <strong>Authorization Code</strong>, response type <strong>Code</strong> and token authentication <strong>None (PKCE)</strong>.</p>
+    ${field("Redirect (Callback) URL", location.origin + "/api/cloudflare/callback", "Copy callback URL")}
+    <p>Press Return after pasting. Grant <strong>Read</strong> for User Details, Zone, Zone Settings, Email Routing Addresses and Email Routing Rules.</p>
+    <details><summary>Want automatic domain setup?</summary>
+      <p>Register the <a href="https://mintuhouse.github.io/ownmx/cloudflare.html" target="_blank" rel="noreferrer">optional permissions ↗</a> on the same client. OwnMX requests them separately when you choose to make changes.</p></details>
+    <h2>2. Set Worker variables</h2>
+    <p>${settings} Add these runtime text values.</p>
+    <dl><dt>CF_ACCOUNT_ID</dt><dd>Account details on the Workers &amp; Pages overview</dd>
+      <dt>CF_CLIENT_ID</dt><dd>Client ID from step 1</dd></dl>
+    ${field("CF_ADMIN_ORIGIN", location.origin, "Copy Worker origin")}
+    <p>Keep <code>SESSION_SECRET</code>. If missing, add a secret with at least 32 random characters. Leave <code>CF_ADMIN_ID</code> blank for the owner lookup.</p>
+    <p>Save and deploy, then check settings here.</p>`
+  const ownerStep = `<h2>3. Confirm the owner</h2>
+    <p>Find your Cloudflare <strong>user ID</strong>. It differs from your account ID. This lookup alone grants no access.</p>
+    <p>${settings} Save your user ID as <code>CF_ADMIN_ID</code>, then deploy and return to OwnMX.</p>
+    <a class="primary" href="/api/cloudflare/identify">Find my user ID</a>`
+  main.innerHTML = `<section class="panel login install">
+    <div class="brand"><img src="/mark.svg" width="30" height="30" alt="">OwnMX</div>
+    <h1>Finish setup</h1>
+    ${problem ? '<p role="alert">' + esc(problem) + "</p>" : ""}
+    ${owner ? ownerStep : clientSteps}
+    <div class="actions"><a href="${guide}" target="_blank" rel="noreferrer">Deployment guide</a>
+    ${btn("reload", "Check settings", owner ? "" : "primary")}</div>
+    <p role="status"></p>
+  </section>`
+  for (const box of main.querySelectorAll(".install-field")) {
+    const button = box.querySelector("button")
+    button.addEventListener("click", async () => {
+      const status = main.querySelector(".install [role=status]")
+      try {
+        await copyValue(button, box.querySelector("input").value)
+        status.textContent = ""
+      } catch (error) {
+        status.textContent = error.message
+      }
+    })
+  }
+}
+
+main.addEventListener("click", (event) => {
+  if (event.target.closest('[data-do="reload"]')) location.reload()
+})
+
+// The sign-in and first-run screens need no dashboard code or private data.
+try {
+  const data = await api("state")
+  workspace = await import("./app.js")
+  workspace.start(data, api, login)
+} catch {
+  if (!$(".login")) {
+    main.innerHTML = `<section class="panel login"><h1>Couldn’t open OwnMX</h1>
+      <p role="alert">Check your connection. If this is a new deployment, confirm the Worker has its D1 binding and migrations.</p>
+      ${btn("reload", "Try again", "primary")}</section>`
+  }
+}

@@ -83,86 +83,26 @@ function currentPage() {
 }
 let state, domain, page, focused
 let openSenderGuide = false
+let activityAlias
 const aliases = () => state.aliases.filter((a) => a.address.endsWith("@" + domain))
-const byAddress = (address) => state.aliases.find((a) => a.address === address)
-async function api(path, method = "GET", body) {
-  const headers = { "Content-Type": "application/json" }
-  const response = await fetch("/api/" + path, {
-    method,
-    headers,
-    body: JSON.stringify(body),
-    redirect: "error",
-    signal: AbortSignal.timeout(path === "cloudflare/mail" ? 90000 : 30000),
-  })
-  if (response.status === 401) {
-    login(state ? "Your session expired. Sign in again to continue." : "")
-    throw new Error("Sign in to continue.")
-  }
-  const data = await response.json().catch(() => {
-    throw new Error("Unexpected response. Refresh to check the current state.")
-  })
-  if (path === "state" && response.status === 503 && ["client", "owner"].includes(data?.setup)) {
-    finishSetup(data.setup)
-    throw new Error("Waiting for Worker configuration.")
-  }
-  if (!response.ok) throw new Error(data.error)
-  return data
-}
+let api, login
+let addressIndex = new Map()
+const byAddress = (address) => addressIndex.get(address)
 
-function clearSession() {
+export function clearSession() {
   dialog.close()
   revision++
   state = null
   focused = null
+  activityAlias = null
+  addressIndex.clear()
+  prefetchedDns = null
+  $("#toast").hidden = true
+  clearTimeout(mailTimer)
   $("header").hidden = true
   document.body.classList.remove("workspace")
   $("#switcher").replaceChildren()
   $("nav").replaceChildren()
-}
-
-function finishSetup(step) {
-  clearSession()
-  document.title = "Finish setup · OwnMX"
-  const origin = esc(location.origin)
-  const guide = guides + "deploy.html"
-  const fields = `<p>Use the production Worker URL, not a preview. If you already have a client, check its callback and the Worker settings below.</p>
-    <h2>1. Register a private OAuth client</h2>
-    <p>Open <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noreferrer">OAuth clients</a> in Cloudflare. Choose Authorization Code, response type Code and token authentication None (PKCE). Press Return after pasting the callback URL. Add the <a href="https://mintuhouse.github.io/ownmx/cloudflare.html" target="_blank" rel="noreferrer">five read permissions</a>.</p>
-    <label>Redirect (Callback) URL<input readonly value="${origin}/api/cloudflare/callback"></label>
-    ${btn("copy-callback", "Copy callback URL")}
-    <h2>2. Set Worker variables</h2>
-    <p>In <a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noreferrer">Workers &amp; Pages</a>, open this Worker’s Settings → Variables and Secrets. Set <code>CF_ACCOUNT_ID</code>, <code>CF_CLIENT_ID</code> and the origin below. Keep your existing <code>SESSION_SECRET</code>. If missing, add it as a secret with at least 32 random characters.</p>
-    <label>CF_ADMIN_ORIGIN<input readonly value="${origin}"></label>
-    <p>Save and deploy. Leave <code>CF_ADMIN_ID</code> blank to look up your user ID in the next step.</p>`
-  const owner = `<h2>Confirm your Cloudflare user ID</h2>
-    <p>Use Cloudflare to find your own ID, then save it as <code>CF_ADMIN_ID</code> in the Worker’s Variables and Secrets. Only someone who can change Worker settings can assign the owner.</p>
-    <a class="primary" href="/api/cloudflare/identify">Find my user ID</a>`
-  main.innerHTML = `<section class="panel login install">
-    <div class="brand"><img src="/mark.svg" width="30" height="30" alt="" />OwnMX</div>
-    <h1>Finish setup</h1>
-    ${new URLSearchParams(location.search).get("signin") === "denied" ? '<p role="alert">Couldn’t verify your identity. Check the client and callback URL before retrying.</p>' : ""}
-    ${step === "owner" ? owner : fields}
-    <div class="actions"><a href="${guide}" target="_blank" rel="noreferrer">Deployment guide</a>${btn("refresh", "Check settings", step === "owner" ? "" : "primary")}</div>
-  </section>`
-}
-
-function login(message = "") {
-  clearSession()
-  document.title = "Admin sign in · OwnMX"
-  if (new URLSearchParams(location.search).get("signin") === "denied") {
-    message = "Cloudflare sign-in failed. Try again with the configured owner account."
-    const step = new URLSearchParams(location.search).get("step")
-    if (step && /^[a-z-]{3,16}[0-9]{0,3}$/.test(step)) message += " (Step " + step + ")"
-    history.replaceState(null, "", location.pathname + location.hash)
-  }
-  const back = "?returnTo=" + encodeURIComponent("/#" + currentPage())
-  main.innerHTML = `<section class="login panel sign-in">
-    <h1>Sign in to OwnMX</h1>
-    ${message ? '<p role="alert">' + esc(message) + "</p>" : ""}
-    <p>Use the Cloudflare account that manages this installation.</p>
-    <a href="/api/cloudflare/login${back}" class="primary">Sign in with Cloudflare ${icon("arrow")}</a>
-    <a href="${guides}deploy.html" target="_blank" rel="noreferrer">Deployment guide ${icon("external", 14)}</a>
-  </section>`
 }
 
 function rememberDomain(name) {
@@ -179,7 +119,12 @@ async function load(continuation) {
   const request = ++revision
   const data = await api("state")
   if (request !== revision) return
+  display(data, continuation)
+}
+
+function display(data, continuation) {
   state = data
+  addressIndex = new Map(state.aliases.map((alias) => [alias.address, alias]))
   if (!domain) {
     try {
       const resume = sessionStorage.getItem("ownmx:resume")
@@ -238,7 +183,9 @@ function navigation() {
 function render(continuation) {
   if (!state) return
   rememberDomain(domain)
+  const list = aliases()
   page = domain ? currentPage() : "domains"
+  if (page === "aliases" && !list.length) page = "setup"
   navigation()
   const screen = pages[page]
   const title = domain ? screen.title : "Choose your first domain"
@@ -253,7 +200,8 @@ function render(continuation) {
     state,
     domain,
     focused,
-    aliases: aliases(),
+    aliases: list,
+    activityAlias,
     byAddress,
     api,
     render,
@@ -266,10 +214,10 @@ function render(continuation) {
     openDomain,
     running: pendingSetup(continuation, page, mailSetup(domain)) && !dialog.open,
   }
+  activityAlias = null
   openSenderGuide = false
   prefetchedDns = null
-  const show = page === "aliases" && !view.aliases.length ? showGuide : screen.show
-  void show(content, view)
+  void screen.show(content, view)
 }
 
 function edit(alias) {
@@ -297,7 +245,7 @@ async function openDomain(name, report) {
 }
 function guideFor(a) {
   focused = a?.address
-  if (page === "setup") render()
+  if (location.hash === "#setup") render()
   else location.hash = "setup"
 }
 const mailSetup = (name) => state.mailSetups?.find((setup) => setup.domain === name)
@@ -411,8 +359,9 @@ document.addEventListener("click", async (event) => {
           ask({ domain, aliases: aliases(), api, pages })
         }
         break
-      case "copy-callback":
-        await copyValue(target, location.origin + "/api/cloudflare/callback")
+      case "alias-activity":
+        activityAlias = a?.address
+        location.hash = "activity"
         break
       case "domain-dmarc":
         domain = target.dataset.domain
@@ -539,6 +488,8 @@ document.addEventListener("keydown", (event) => {
   $(".menu")?.previousElementSibling?.focus()
   closeMenu()
 })
-load().catch((error) => {
-  if (!$(".login")) main.textContent = error.message
-})
+export function start(data, request, signIn) {
+  api = request
+  login = signIn
+  display(data)
+}

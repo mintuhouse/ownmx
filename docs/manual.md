@@ -93,7 +93,7 @@ Configure the domain or sending subdomain at the provider. Publish the requested
 
 **Control sending for each alias** in **Sending → Edit permissions**. The portal leaves both Worker channels off on new aliases. Revoking SMTP clears the app password. Pausing blocks forwarding and both Worker channels. Direct provider credentials, including those saved in Gmail, must be revoked separately at the provider. See [API defaults and examples](headless.md#choose-how-an-alias-can-send).
 
-To test Worker submission, enable the API permission and use **Sending → Test sending** beside the alias. Confirm the sender and recipient before choosing **Send test**. Check the recipient inbox and provider logs. Acceptance does not guarantee delivery. Cloudflare partial recipient acceptance counts as success to avoid duplicating mail for other recipients.
+To test Worker submission, enable the API permission and use **Sending → Test sending** beside the alias. Confirm the sender and recipient before choosing **Send test**. Once the provider accepts the message, choose **Copy subject** and search the receiving inbox and spam folder for that exact subject. Each test has its own code. Provider acceptance does not guarantee delivery. Check provider logs before trying again. Test direct SMTP separately from your mail client.
 
 ### Verify mail authentication
 
@@ -105,11 +105,16 @@ Send a uniquely labeled test and open **Show original** on the received copy in 
 
 ### DMARC reports
 
-Open **DMARC** to reserve an aggregate report address for a managed domain and review SPF and DKIM alignment by source IP. Collection is off by default. [Set up the Worker route and reporting address](dmarc.md) without replacing your policy. For a sample dashboard, use the local preview with `northpine.example` and enable the processor.
+Open **DMARC** to reserve an aggregate report address for a managed domain and review SPF and DKIM alignment by source IP. Collection is off by default. [Set up the Worker route and reporting address](dmarc.md) without replacing your policy. The [sample dashboard](quickstart.md#try-the-local-demo) already has reports for `northpine.example`.
 
 ## Connect Gmail
 
-In Gmail on the web, go to **Settings → See all settings → Accounts and Import → Send mail as → Add another email address**. Enter the alias and the [provider SMTP settings](#send-with-cloudflare-or-ses) or the OwnMX credentials below. Select SSL and port 465. Confirm the verification link in the forwarded email. Choose the alias in the From field and check your reply-to setting. [Google's instructions](https://support.google.com/mail/answer/22370?hl=en) cover verification and reply behavior.
+1. Confirm that mail to your alias reaches your inbox. Gmail sends its verification link there. Use **Sending → Client settings → Set up Gmail** for the checklist.
+2. Choose a **Direct SMTP provider** that allows the mail you plan to send. For Amazon SES, enter the region where you created your [SMTP credentials](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html). Confirm the server against the [regional endpoint list](https://docs.aws.amazon.com/general/latest/gr/ses.html).
+3. In Gmail on the web, open **Settings → See all settings → Accounts and Import → Send mail as → Add another email address**. Some accounts label the tab **Accounts**. Copy your alias into the email address field. Copy the server from OwnMX and use the SMTP credentials you created with your provider. Choose **SSL** for port **465** or **TLS** for **587**, matching your provider’s port.
+4. Confirm the link in the forwarded email. In a new message, select your alias in **From**, send to another inbox and check the sender, reply address and [authentication results](#verify-mail-authentication) there. See [Google’s instructions](https://support.google.com/mail/answer/22370?hl=en) for verification and reply settings.
+
+Direct SMTP bypasses OwnMX. Use the provider’s logs to troubleshoot delivery, and revoke credentials there when removing the alias. If you operate the optional endpoint below, use its server, alias and app password together instead of the provider’s credentials.
 
 ### Optional OwnMX SMTP endpoint
 

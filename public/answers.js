@@ -1,4 +1,4 @@
-import { alignmentTotals, eventCounts } from "./flow.js"
+import { alignmentTotals, eventAdvice, eventCounts } from "./flow.js"
 
 const reply = (page, text) => ({ text, page })
 
@@ -23,7 +23,7 @@ function activity(domain, events, aliases) {
       : action?.startsWith("blocked_loop")
         ? "a blocked forwarding loop"
         : "forwarding"
-  const detail = `The most recent failure${alias ? " for " + alias.address : ""} involved ${reason}. Check Activity before retrying.`
+  const detail = `The most recent failure${alias ? " for " + alias.address : ""} involved ${reason}. ${eventAdvice(latest)}`
   return reply(
     "activity",
     `The ${scope} show${events.length === 1 ? "s" : ""} ${failures} mail ${failures === 1 ? "failure" : "failures"}. ${detail}`,

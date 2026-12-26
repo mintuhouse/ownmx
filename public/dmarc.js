@@ -1,13 +1,13 @@
 import { btn, dialog, esc, icon, notify, modal, copyValue } from "./ui.js"
-import { alignmentTotals, dailyAlignment } from "./flow.js"
+import { alignmentTotals, dailyAlignment, failedSources } from "./flow.js"
 import { alignmentOverview, drawChart } from "./metrics.js"
 
 const reportTime = (seconds) =>
   new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ")
 
-function reportDetails(report) {
+function reportDetails(report, index) {
   const { total, failed } = alignmentTotals(report.rows)
-  return `<details class="report">
+  return `<details class="report" data-index="${index}" ${failed ? "data-failed" : ""}>
     <summary><strong><bdi>${esc(report.reporter)}</bdi></strong>
       <span class="muted">Received ${reportTime(report.received)} UTC</span>
       <span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span>
@@ -32,6 +32,45 @@ function reportTable(sources) {
       <td>${esc(row.disposition)}</td></tr>`,
       )
       .join("")}</tbody></table>`
+}
+
+function showReports(content, reports) {
+  const list = content.querySelector("#reports")
+  const filter = content.querySelector("#failures-only")
+  list.innerHTML = reports.map(reportDetails).join("")
+  list.addEventListener(
+    "toggle",
+    ({ target }) => {
+      if (!target.open) return
+      const box = target.querySelector("div")
+      if (!box.childElementCount) box.innerHTML = reportTable(reports[target.dataset.index].rows)
+    },
+    true,
+  )
+  if (!filter) return
+  const shown = content.querySelector("#report-count")
+  const passing = list.querySelectorAll(".report:not([data-failed])")
+  filter.addEventListener("change", () => {
+    for (const item of passing) item.hidden = filter.checked
+    shown.textContent = filter.checked
+      ? `${reports.length - passing.length} of ${reports.length} reports`
+      : ""
+  })
+}
+
+function sourceSummary(reports) {
+  const sources = failedSources(reports)
+  if (!sources.length) return ""
+  return `<details class="table migration sources"><summary>Failed sources · ${sources.length}</summary>
+    <p>Up to five IPs with the most reported failures. Check these against your sending services.</p>
+    <table><thead><tr><th>Source IP</th><th>Failed messages</th><th>Reports</th></tr></thead>
+    <tbody>${sources
+      .slice(0, 5)
+      .map(
+        ({ ip, failed, reports: count }) =>
+          `<tr><th scope="row"><code>${esc(ip)}</code></th><td>${failed.toLocaleString()}</td><td>${count}</td></tr>`,
+      )
+      .join("")}</tbody></table></details>`
 }
 
 function reportSetup(data, state, byAddress) {
@@ -70,20 +109,20 @@ export async function showDmarc(content, { api, domain, state, byAddress, load }
         reports.length
           ? `${alignmentOverview(daily, reports.length)}
       <p class="tip">DMARC passes when SPF or DKIM passes and aligns with the From domain. Reporters and counts are unverified. Check unfamiliar sources before changing policy.</p>
-      <h2>Received reports</h2>
-      <div class="table">${reports.map(reportDetails).join("")}</div>`
+      ${sourceSummary(reports)}
+      <div class="tools setup-head"><h2>Received reports</h2>
+        ${daily.some((day) => day.failed) ? '<span role="status" id="report-count"></span><label class="report-filter"><input type="checkbox" id="failures-only"> With failures only</label>' : ""}
+      </div>
+      <div class="table" id="reports"></div>`
           : `<p>${enabled ? "No reports received yet. Check the route and rua entry below. Participating receivers usually report daily after seeing your mail." : "Enable the processor and complete the two provider steps to start collecting aggregate reports."}</p>`
       }
       <p class="tip">OwnMX keeps report summaries and source IPs for up to ${esc(days)} days. It discards raw messages.</p>
       <details class="migration" ${reports.length ? "" : "open"}><summary>Report collection · ${enabled ? "Enabled" : "Off"}</summary>
       ${reportSetup(data, state, byAddress)}</details>`
-    if (reports.length) void drawChart(content, daily)
-    content.querySelectorAll(".report").forEach((details, index) => {
-      details.addEventListener("toggle", () => {
-        const box = details.querySelector("div")
-        if (details.open && !box.childElementCount) box.innerHTML = reportTable(reports[index].rows)
-      })
-    })
+    if (reports.length) {
+      showReports(content, reports)
+      void drawChart(content, daily)
+    }
     content.querySelector('[data-do="dmarc-toggle"]')?.addEventListener("click", () => {
       const action = enabled ? "Disable processor" : "Enable processor"
       modal(

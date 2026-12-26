@@ -85,24 +85,45 @@
   cursor: pointer;
   padding: 5px 0;
 }
-.alignment table {
+.alignment table,
+.sources table {
   margin-top: 10px;
   width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
 .alignment th,
-.alignment td {
+.alignment td,
+.sources th,
+.sources td {
   text-align: right;
   border-top: 1px solid var(--line);
   padding: 6px;
   overflow-wrap: anywhere;
 }
-.alignment th:first-child {
+.alignment th:first-child,
+.sources th:first-child {
   text-align: left;
 }
-.alignment tbody th {
+.alignment tbody th,
+.sources tbody th {
   font-weight: 500;
+}
+.report-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.report-filter input {
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--blue);
+}
+#report-count {
+  color: var(--muted);
+  font-size: 13px;
 }
 report-chart {
   display: block;

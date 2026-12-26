@@ -334,3 +334,28 @@ export function catchallSummary({ routing, route }) {
       : " Email Routing is not ready. Check Cloudflare before testing.")
   )
 }
+
+export function clientSettings(provider, input = "") {
+  const code = input.trim().toLowerCase()
+  const region = validRegion(code) ? code : ""
+  return {
+    ...smtpSettings(provider, region),
+    region,
+    invalidRegion: provider === "ses" && !!code && !region,
+    gmailSecurity:
+      provider === "cloudflare" || provider === "ses"
+        ? "Choose SSL on port 465."
+        : provider === "postmark"
+          ? "Choose TLS on port 587."
+          : "Check which secure port your provider supports. Choose SSL for 465 or TLS for 587.",
+  }
+}
+
+export function workerTest(address, to) {
+  return {
+    address,
+    to,
+    subject: "OwnMX test " + crypto.randomUUID().slice(0, 8),
+    text: "This message came from the OwnMX Worker API. To check direct SMTP, send a separate message from your mail app.",
+  }
+}

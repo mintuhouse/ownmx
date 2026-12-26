@@ -42,7 +42,7 @@ export function showGuide(content, view) {
       <section id="route-step"><b>3</b><div><h3>Connect the route</h3><p aria-live="polite">${route}</p>
         ${delegated ? '<div class="route-controls"></div>' : ""}
         </div>${btn("copy", "Copy address")}</section>
-      <section id="evidence"><b>4</b><div><h3>Test forwarding</h3><p>Checking recent activity…</p></div></section>`
+      <section id="evidence" aria-live="polite"></section>`
           : ""
       }
     </div>
@@ -58,8 +58,8 @@ export function showGuide(content, view) {
   providerGuide($(".provider-guide"), a, view)
   dnsPanel($(".dns-panel"), view)
   $("#route-choice")?.addEventListener("change", (e) => guideFor(byAddress(e.target.value)))
-  if (delegated) routeControls(a, $("#route-step"), view)
-  if (a) void evidence(a, $("#evidence"), view)
+  if (delegated) routeControls(a, $("#route-step"), view.api, setup)
+  else if (a) void evidence(a, $("#evidence"), view.api)
 }
 
 function mark(section, done, number) {
@@ -68,10 +68,11 @@ function mark(section, done, number) {
   marker.innerHTML = done ? icon("check") : number
 }
 
-function routeControls(a, step, { api, mailSetup, domain }) {
+function routeControls(a, step, api, setup) {
   const controls = step.querySelector(".route-controls")
   const message = step.querySelector("p")
   const inbox = $("#inbox-step")
+  const test = $("#evidence")
   const path = "cloudflare/route?" + new URLSearchParams({ address: a.address })
   function confirmRemoval(forget) {
     const title = forget ? "Forget link" : "Disconnect route"
@@ -92,6 +93,8 @@ function routeControls(a, step, { api, mailSetup, domain }) {
   async function update(action) {
     const method = action === "disconnect" ? "DELETE" : action ? "POST" : "GET"
     controls.replaceChildren()
+    checking(test, "Checking the route…")
+    step.querySelector("h3").textContent = "Check the route"
     message.textContent = action ? "Updating the route…" : "Checking Cloudflare…"
     mark(step, false, "3")
     mark(inbox, false, "2")
@@ -102,6 +105,7 @@ function routeControls(a, step, { api, mailSetup, domain }) {
       const status = await api(path + (action === "forget" ? "&action=forget" : ""), method)
       if (!step.isConnected) return
       const view = routePresentation(status, a.enabled)
+      void evidence(a, test, api, { status, setup })
       mark(inbox, status.verified, "2")
       inbox.querySelector("h3").textContent = status.verified
         ? "Inboxes verified"
@@ -112,12 +116,12 @@ function routeControls(a, step, { api, mailSetup, domain }) {
       inbox.querySelector("a").hidden = status.verified && status.routing
       mark(step, view.connected, "3")
       message.innerHTML = badge(view.label) + " " + esc(view.detail)
-      const managed = status.mailSetup || mailSetup(domain)?.address === a.address
+      const managed = status.mailSetup || setup?.address === a.address
       step.querySelector("h3").textContent = view.connected
         ? "Route connected"
-        : managed
-          ? "Check the managed route"
-          : "Connect the route"
+        : !managed && status.ownership === "empty"
+          ? "Connect the route"
+          : "Review the route"
       if (managed) return
       if (view.action === "authorize" || status.canAuthorizeForget) {
         controls.innerHTML =
@@ -151,6 +155,8 @@ function routeControls(a, step, { api, mailSetup, domain }) {
               : "Route disconnected",
         )
     } catch (error) {
+      if (!step.isConnected) return
+      void evidence(a, test, api, { status: null, setup })
       message.innerHTML = badge("Unknown") + " " + esc(error.message)
       inbox.querySelector("p").textContent = "Verification unavailable. Recheck Cloudflare."
       inbox.querySelector("a").hidden = false
@@ -166,12 +172,38 @@ function routeControls(a, step, { api, mailSetup, domain }) {
   void update()
 }
 
-async function evidence(a, target, { state, api }) {
+function checking(target, text) {
+  target.innerHTML = `<b>4</b><div><h3>Test forwarding</h3><p>${esc(text)}</p></div>`
+  return target.firstElementChild
+}
+
+function showEvidence(target, result) {
+  const passed = result.kind === "observed"
+  const action =
+    result.kind === "paused"
+      ? btn("toggle", "Activate alias")
+      : result.kind === "blocked"
+        ? ""
+        : '<button type="button" data-refresh-test>Refresh</button>'
+  target.innerHTML = `<b class="${passed ? "done" : ""}">${passed ? icon("check") : "4"}</b><div>
+    <h3 class="${result.kind === "failed" ? "red" : ""}">${result.timestamp ? "Latest attempt · " : ""}${esc(result.title)}</h3>
+    <p>${result.timestamp ? esc(new Date(result.timestamp).toLocaleString()) + " · " : ""}${esc(result.help)}</p>
+    ${btn("alias-activity", "Review activity", "link")}</div>${action}`
+}
+
+async function evidence(a, target, api, checks) {
+  const next = routeCheck(a, [], checks)
+  if (next.kind !== "waiting") {
+    showEvidence(target, next)
+    return
+  }
+  const pending = checking(target, "Checking recent activity…")
   try {
     const pageData = await api("events?" + new URLSearchParams({ alias: a.address, limit: 50 }))
-    if (!target.isConnected) return
+    // A route recheck may have replaced this step while events were loading.
+    if (!pending.isConnected) return
     const result = routeCheck(a, pageData.events)
-    if (result.timestamp && !state.setup?.cloudflare && !preview) {
+    if (result.timestamp && !checks) {
       const step = $("#route-step")
       mark(step, true, "3")
       step.querySelector("h3").textContent = "Incoming mail reached OwnMX"
@@ -187,11 +219,17 @@ async function evidence(a, target, { state, api }) {
           "Cloudflare accepted the last forward to each configured destination. Confirm inbox placement with the recipient."
       }
     }
-    target.innerHTML = `<b class="${result.kind === "observed" ? "done" : ""}">${result.kind === "observed" ? icon("check") : "4"}</b><div>
-    <h3 class="${result.kind === "failed" ? "red" : ""}">${result.timestamp ? "Last test · " : ""}${esc(result.title)}</h3>
-    <p>${result.timestamp ? esc(new Date(result.timestamp).toLocaleString()) + " · " : ""}${esc(result.help)}</p>
-    <a href="#activity">Review activity</a></div>${a.enabled ? btn("refresh", "Refresh") : btn("toggle", "Activate alias")}`
+    showEvidence(target, result)
   } catch {
-    target.innerHTML = `<b>4</b><div><h3>Activity unavailable</h3><p>Check the D1 migrations and try again.</p></div>${btn("refresh", "Retry")}`
+    if (!pending.isConnected) return
+    showEvidence(target, {
+      title: "Activity unavailable",
+      help: "Check the inbox before resending. Refresh to try loading activity again.",
+    })
   }
+  target.querySelector("[data-refresh-test]").addEventListener("click", async () => {
+    await evidence(a, target, api, checks)
+    if (document.activeElement === document.body)
+      target.querySelector("[data-refresh-test]")?.focus({ preventScroll: true })
+  })
 }

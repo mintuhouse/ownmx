@@ -28,12 +28,14 @@ export async function withDomains(env: Env): Promise<Env> {
   return { ...env, DOMAINS: [...names].join(","), importedDomains }
 }
 
-export async function dmarcDomains(env: Env) {
-  const managed = new Set(domains(env))
+export async function dmarcDomains(env: Env, names: string[]) {
+  if (!names.length) return []
   const { results } = await env.DB.prepare(
-    "SELECT domain FROM dmarc_collectors ORDER BY domain",
-  ).all<{ domain: string }>()
-  return results.map(({ domain }) => domain).filter((domain) => managed.has(domain))
+    "SELECT domain FROM dmarc_collectors WHERE domain IN (SELECT value FROM json_each(?)) ORDER BY domain",
+  )
+    .bind(JSON.stringify(names))
+    .all<{ domain: string }>()
+  return results.map(({ domain }) => domain)
 }
 
 // Rules always target an alias on the same domain. Collectors are separate.

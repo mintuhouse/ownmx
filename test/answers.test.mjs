@@ -118,3 +118,16 @@ test("the SDK handles unavailable and wrong-domain reports without leaking data"
     assert.doesNotMatch(JSON.stringify(parts), /private|other\.example|63/)
   }
 })
+
+test("partial deliveries warn against duplicate sends without exposing destinations", () => {
+  for (const action of ["submit", "forward_wildcard"]) {
+    const text = activity([
+      {
+        name: "mail.failed",
+        data: { action, alias: aliases[0].address, succeeded: 1, failed: 1, error: "hidden" },
+      },
+    ])
+    assert.match(text, /duplicates/)
+    assert.doesNotMatch(text, /hidden|private|delivered/)
+  }
+})

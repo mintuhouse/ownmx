@@ -188,7 +188,11 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
         if (!pending.isConnected || !dialog.open) return
         const choices = inboxes?.filter((inbox) => !inbox.toLowerCase().endsWith("@" + name))
         if (!choices?.length) {
-          help = `<p>${choices ? "Verify an external destination in Cloudflare to activate email here." : "Couldn’t load verified inboxes. Retry the review for automatic setup."}</p>`
+          manualSecondary = true
+          help = `<div class="mail-offer"><h3>${choices ? "Verify an inbox first" : "Couldn’t check your inboxes"}</h3>
+          <p>${choices ? "In Cloudflare Email Routing, add a destination outside your managed domains. Open the verification email in that inbox, then return here." : "Check Email Routing Addresses read access in Cloudflare, then try again."}</p>
+          <div class="links"><button type="button" id="retry-inboxes" class="primary">Recheck inboxes</button>
+          <a href="https://developers.cloudflare.com/email-service/get-started/route-emails/" target="_blank" rel="noreferrer">Email Routing guide ↗</a></div></div>`
         } else if (!mailAccess(state)) {
           manualSecondary = true
           help = `<div class="mail-offer"><h3>Activate email automatically</h3>
@@ -211,6 +215,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
         manualSecondary ? "Connect without DNS changes" : "Connect domain",
       )
       if (manualSecondary) dialog.querySelector(".actions button:last-child").className = ""
+      dialog.querySelector("#retry-inboxes")?.addEventListener("click", () => reviewDomain(name))
     } catch (error) {
       if (!pending.isConnected || !dialog.open) return
       modal("Review " + esc(name), `<p role="status">${esc(error.message)}</p>${retry}`)

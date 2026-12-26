@@ -5,7 +5,8 @@ import {
   dmarcDomains,
   withDomains,
 } from "./cloudflare-domains.ts"
-import { aliasesApi, smtpHost } from "./aliases.ts"
+import { validAddress } from "./address.ts"
+import { aliasesApi, smtpHost, stateAliases } from "./aliases.ts"
 import { configured } from "./delivery.ts"
 import { dmarcApi } from "./dmarc.ts"
 import { grants } from "./grants.ts"
@@ -13,7 +14,7 @@ import { listEvents, scheduled, type Context } from "./journal.ts"
 import { error, json } from "./http.ts"
 import { mcp } from "./mcp.ts"
 import { oauth } from "./oauth.ts"
-import { domains, managed, readDestinations, type Env } from "./core.ts"
+import { domains, readDestinations, type Env } from "./core.ts"
 import { email, submission } from "./mail.ts"
 import { smtp } from "./smtp.ts"
 import { rulesApi } from "./rules.ts"
@@ -125,14 +126,18 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
   }
 
   if (pathname === "/api/state" && method === "GET") {
-    const { results } = await env.DB.prepare("SELECT * FROM aliases ORDER BY address").all()
-    const collectors = await dmarcDomains(env)
+    const names = domains(env)
+    const [aliases, collectors, mailSetups] = await Promise.all([
+      stateAliases(env, names),
+      dmarcDomains(env, names),
+      setupList(env),
+    ])
     return json({
-      domains: domains(env),
+      domains: names,
       importedDomains: env.importedDomains ?? [],
-      mailSetups: await setupList(env),
+      mailSetups,
       dmarcDomains: collectors,
-      disconnectableDomains: disconnectableDomains(env, results, collectors),
+      disconnectableDomains: disconnectableDomains(env, aliases, collectors),
       setup: {
         ...(session ? { cloudflare: true, mailAccess: mailSetupAccess(session.scopes) } : {}),
         workerName: workerName(url.hostname) ?? null,
@@ -153,8 +158,8 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
       smtpHost: smtpHost(env),
       region: env.AWS_REGION || null,
       providers: { cloudflare: configured(env, "cloudflare"), ses: configured(env, "ses") },
-      aliases: results
-        .filter((row) => managed(env, row.address))
+      aliases: aliases
+        .filter((row) => validAddress(row.address))
         .map((row) => ({
           address: row.address,
           destinations: readDestinations(row),
@@ -162,7 +167,7 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
           provider: row.provider,
           sendApi: row.send_api === 1,
           sendSmtp: row.send_smtp === 1,
-          hasPassword: !!row.secret,
+          hasPassword: !!row.hasPassword,
         })),
     })
   }

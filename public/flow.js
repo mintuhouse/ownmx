@@ -37,6 +37,23 @@ export function dailyAlignment(reports) {
     })
 }
 
+// One report may have several rows for the same IP and mixed alignment.
+export function failedSources(reports) {
+  const sources = new Map()
+  for (const report of reports) {
+    const seen = new Set()
+    for (const { ip, spf, dkim, count } of report.rows) {
+      if (spf || dkim) continue
+      if (!sources.has(ip)) sources.set(ip, { ip, failed: 0, reports: 0 })
+      const source = sources.get(ip)
+      source.failed += count
+      if (!seen.has(ip)) source.reports++
+      seen.add(ip)
+    }
+  }
+  return [...sources.values()].toSorted((a, b) => b.failed - a.failed || a.ip.localeCompare(b.ip))
+}
+
 // Count each visible event once, including partial failures. One event may
 // represent more than one destination.
 export function eventCounts(events) {
@@ -66,37 +83,69 @@ export function describe(event) {
   return prefix + `Forwarded to ${succeeded} of ${total}`
 }
 
+// A successful submission or forward is a handoff, never an inbox receipt.
+export function eventAdvice({ data }) {
+  const { action, failed, succeeded } = data ?? {}
+  if (action?.startsWith("blocked_loop"))
+    return "Remove destinations on a managed domain to prevent a forwarding loop."
+  if (action === "submit") {
+    if (!failed)
+      return "The provider accepted the submission. Check its delivery log and confirm receipt with the recipient."
+    if (succeeded)
+      return "Some recipients were accepted. Check the provider log before sending again to avoid duplicates."
+    return "No acceptance was confirmed. Check the provider’s delivery log, sender permissions and suppression list before retrying."
+  }
+  if (failed && succeeded)
+    return "Some forwards succeeded. Check each inbox and Cloudflare’s activity log before retrying. Resending to the alias can create duplicates."
+  if (failed)
+    return "No forward was accepted. Check destination verification and Cloudflare’s activity log before retrying."
+  return "Compare the timestamp with your test, then confirm receipt in each inbox or spam folder."
+}
+
+const hold = (help) => ({ kind: "blocked", title: "Wait before testing", help })
+
 // Events arrive newest first. Old evidence is not proof of a changed route.
-export function routeCheck(alias, events) {
+export function routeCheck(alias, events, checks) {
   if (!alias.enabled)
     return {
       kind: "paused",
       title: "Forwarding paused",
       help: "Activate this alias before testing the route.",
     }
+  // Previous forwards can predate a disconnected rule. Only the dashboard
+  // has a delegated route check. The CLI reports event history alone.
+  if (checks) {
+    const { status, setup } = checks
+    if (setup?.address === alias.address && setup.status !== "active")
+      return hold("Finish the domain setup above before sending a test.")
+    if (!status) return hold("Recheck Cloudflare to confirm the route and inboxes.")
+    if (!status.verified) return hold("Verify every destination, then choose Recheck Cloudflare.")
+    if (!status.routing)
+      return hold(
+        "Email Routing isn’t ready. Mail can bounce while Syncing. Wait for Enabled in Cloudflare, then choose Recheck Cloudflare.",
+      )
+    if (!routePresentation(status, alias.enabled).connected)
+      return hold(
+        "Review the exact route above. A catch-all may handle mail until this address is connected.",
+      )
+  }
   for (const event of events) {
     if (event.data.alias !== alias.address) continue
     const { action, failed } = event.data
     if (["created", "updated", "deleted"].includes(action)) break
     // Receiving mail through a pattern says nothing about the exact address.
     if (action !== "forward" && action !== "blocked_loop") continue
-    const help =
-      action === "blocked_loop"
-        ? "Remove destinations on a managed domain, then test again."
-        : failed
-          ? "Check each destination in Cloudflare. Successful forwards won’t be retried."
-          : "Check the destination inboxes and spam folders to confirm receipt."
     return {
       kind: failed ? "failed" : "observed",
       title: describe(event),
-      help,
+      help: eventAdvice(event),
       timestamp: event.timestamp,
     }
   }
   return {
     kind: "waiting",
     title: "Waiting for a test",
-    help: "Wait until Cloudflare Email Routing shows Enabled. A test sent while Syncing can bounce. Send from a different mailbox, then refresh. Gmail can hide mail sent back to the same inbox.",
+    help: "Wait for Email Routing to show Enabled in Cloudflare. Send a unique subject from a different mailbox, then refresh. Gmail may hide a copy sent back to the same inbox.",
   }
 }
 

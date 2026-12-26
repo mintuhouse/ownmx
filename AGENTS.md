@@ -18,7 +18,7 @@ OwnMX is a single-owner, low-volume email router. Keep the Worker and the option
 | Incoming mail and matching             | `src/mail.ts`, `src/rules.ts`, `src/pattern.ts`                                                                             |
 | Provider adapters and SMTP             | `src/delivery.ts`, `src/smtp.ts`, `src/permissions.ts`                                                                      |
 | Dashboard charts and local answers     | `public/metrics.js`, `public/answers.js`, `public/assistant.js`, `scripts/build-ui.mjs`                                     |
-| Portal shell and shared controls       | `public/app.js`, `public/ui.js`, `dev.mjs`                                                                                  |
+| Portal shell and shared controls       | `public/start.js`, `public/app.js`, `public/ui.js`, `dev.mjs`                                                               |
 | Domain setup and migration             | `public/domains.js`, `public/forwarding.js`, `public/providers.js`, `public/setup.js`, `public/migration.js`, `src/dns*.ts` |
 | Aliases, rules, activity and DMARC     | `public/aliases.js`, `public/rules.js`, `public/activity.js`, `public/dmarc.js`, `public/flow.js`, `src/dmarc.ts`           |
 | CLI and deployment diagnostics         | `scripts/`, `wrangler.example.jsonc`                                                                                        |

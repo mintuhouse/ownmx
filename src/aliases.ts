@@ -1,5 +1,5 @@
 import { validAddress, validDomain } from "./address.ts"
-import { digest, lookup, managed, type Env } from "./core.ts"
+import { digest, lookup, managed, type Alias, type Env } from "./core.ts"
 import { configured, SuppressedAddress } from "./delivery.ts"
 import { error, json, readJson } from "./http.ts"
 import { record, type Context } from "./journal.ts"
@@ -9,6 +9,20 @@ import { sendingPermissions } from "./permissions.ts"
 
 export function smtpHost(env: Env) {
   return env.SMTP_TLS_HOST && validDomain(env.SMTP_TLS_HOST) ? env.SMTP_TLS_HOST : null
+}
+
+// Only fetch managed aliases and the password indicator, never SMTP digests.
+export async function stateAliases(env: Env, names: string[]) {
+  if (!names.length) return []
+  const { results } = await env.DB.prepare(
+    `SELECT address, destinations, enabled, provider, send_api, send_smtp,
+            COALESCE(secret <> '', 0) AS hasPassword
+     FROM aliases WHERE lower(substr(address,instr(address,'@')+1))
+       IN (SELECT value FROM json_each(?)) ORDER BY address`,
+  )
+    .bind(JSON.stringify(names))
+    .all<Omit<Alias, "secret"> & { hasPassword: number }>()
+  return results
 }
 
 // Called only after the owner or CLI session and managed domains have been resolved.

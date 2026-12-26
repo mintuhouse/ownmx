@@ -9,7 +9,8 @@ import {
   dnsBadges,
   dnsOverview,
   guideSelection,
-  smtpSettings,
+  clientSettings,
+  workerTest,
   validRegion,
 } from "./setup.js"
 const guideSteps = [
@@ -51,7 +52,7 @@ export function providerGuide(panel, alias, { domain, state, openSenderGuide }) 
       <div class="guide-options">
         <label>DNS host<select id="guide-dns">${guideOptions(dnsHosts)}</select></label>
         <label>Sending service<select id="guide-send">${guideOptions(sendServices)}</select></label>
-        <label hidden>SES region<input id="guide-region" maxlength="30" placeholder="e.g. us-east-1" spellcheck="false" autocomplete="off" aria-describedby="region-help">
+        <label hidden>SES region<input id="guide-region" aria-label="SES region" maxlength="30" placeholder="e.g. us-east-1" spellcheck="false" autocomplete="off" aria-describedby="region-help">
         <small id="region-help" hidden>Use a region code such as us-east-1.</small></label>
       </div>
       <div class="guide-steps" role="group" aria-label="Setup steps">
@@ -233,6 +234,67 @@ function workerDetails(alias, state) {
     ${alias.hasPassword ? btn("revoke", "Revoke password", "link") : ""}`
 }
 
+function directSettings(domain, saved) {
+  const sender = $("#smtp-provider")
+  const region = $("#smtp-region")
+  const output = $("#direct-settings")
+  sender.value = saved.send
+  region.value = saved.region
+  function display() {
+    const ses = sender.value === "ses"
+    const { host, port, username, password, note, invalidRegion, gmailSecurity } = clientSettings(
+      sender.value,
+      region.value,
+    )
+    region.parentElement.hidden = !ses
+    $("#smtp-region-help").hidden = !invalidRegion
+    region.setAttribute("aria-invalid", String(invalidRegion))
+    $("#gmail-security").textContent = gmailSecurity
+    const server = host
+      ? esc(host)
+      : ses
+        ? '<a href="https://docs.aws.amazon.com/general/latest/gr/ses.html" target="_blank" rel="noreferrer">Find your regional SES endpoint ↗</a>'
+        : "Provider SMTP host"
+    output.innerHTML = `<p>${esc(note)}</p>
+      <dl><dt>Server</dt><dd>${server}</dd>
+      <dt>Port</dt><dd>${esc(port)}</dd>
+      <dt>Username</dt><dd>${esc(username)}</dd>
+      <dt>Password</dt><dd>${esc(password)}</dd></dl>
+      <div class="links">
+        ${host ? btn("copy-host", "Copy server", "link") : ""}
+        ${sender.value === "cloudflare" ? btn("copy-user", "Copy username", "link") : ""}
+        ${btn("provider-guide", "Provider guide", "link")}
+      </div>`
+    bindCopy("copy-host", host)
+    bindCopy("copy-user", username)
+  }
+  function save() {
+    const choice = clientSettings(sender.value, region.value)
+    const guideSender = $("#guide-send")
+    if (guideSender) {
+      guideSender.value = sender.value
+      $("#guide-region").value = choice.region
+      guideSender.dispatchEvent(new Event("change", { bubbles: true }))
+    } else remember(domain, { ...saved, send: sender.value, region: choice.region })
+  }
+  sender.addEventListener("change", () => {
+    save()
+    display()
+  })
+  region.addEventListener("input", display)
+  region.addEventListener("change", save)
+  display()
+}
+
+function bindCopy(action, value) {
+  const button = dialog.querySelector(`[data-do="${action}"]`)
+  button?.addEventListener("click", () => {
+    copyValue(button, value).catch((error) => {
+      if (button.isConnected) dialog.querySelector("[role=alert]").textContent = error.message
+    })
+  })
+}
+
 export function client({ domain, state }, alias, provider) {
   if (!alias) {
     const instructions =
@@ -247,53 +309,35 @@ export function client({ domain, state }, alias, provider) {
     )
     return
   }
-  const saved = preferences(domain, alias, state)
-  const gmail = alias.enabled
-    ? `<p>In Gmail, open Settings → Accounts and Import → Send mail as. Add this address and confirm the link in your forwarded mail.</p>${btn("guide", "Check forwarding", "link")}`
-    : `<p class="red">This alias is paused. Activate forwarding to receive Gmail’s confirmation link.</p>${btn("toggle", "Activate alias")}`
   modal(
     "Connect a mail client",
     `<div data-address="${esc(alias.address)}">
-    <strong>${esc(alias.address)}</strong>
-    ${gmail}
+    <div class="links"><strong>${esc(alias.address)}</strong>${btn("copy-from", "Copy address", "link")}</div>
+    ${alias.enabled ? "" : `<p class="red">Forwarding is paused. Activate the alias to receive Gmail’s confirmation.</p>${btn("toggle", "Activate alias")}`}
+    <details class="worker-details"><summary>Set up Gmail</summary>
+      <ol>
+        <li>Check that mail to this alias reaches your inbox. ${btn("guide", "Check forwarding", "link")}</li>
+        <li>In Gmail on the web, open Settings → See all settings → Accounts and Import → Send mail as → Add another email address.</li>
+        <li>Enter the alias and the SMTP settings below. <span id="gmail-security"></span></li>
+        <li>Confirm the link in the forwarded email. Choose the alias in From and send to another inbox. Check the sender and reply address there.</li>
+      </ol>
+    </details>
     <label>Direct SMTP provider<select id="smtp-provider">${guideOptions(sendServices)}</select></label>
-    <small>This choice updates the provider guide for ${esc(domain)} on this device. Worker permissions stay unchanged.</small>
+    <label hidden>SES region<input id="smtp-region" aria-label="SES region" maxlength="30" placeholder="e.g. us-east-1" spellcheck="false" autocomplete="off" aria-describedby="smtp-region-help">
+      <small id="smtp-region-help" hidden>Use a region code such as us-east-1.</small></label>
+    <small>Saved for ${esc(domain)} in this browser. Worker settings stay unchanged.</small>
     <div id="direct-settings" aria-live="polite"></div>
-    ${btn("provider-guide", "Provider guide", "link")}
+    <small>Direct SMTP bypasses the Worker and its activity log. Revoke credentials at your provider.</small>
     <details class="worker-details"><summary>Worker settings and tests</summary>${workerDetails(alias, state)}</details></div>`,
   )
-  const sender = $("#smtp-provider")
-  const output = $("#direct-settings")
-  sender.value = saved.send
-  function display() {
-    const { host, port, username, password, note } = smtpSettings(sender.value, saved.region)
-    const server = host
-      ? esc(host)
-      : sender.value === "ses"
-        ? '<a href="https://docs.aws.amazon.com/general/latest/gr/ses.html" target="_blank" rel="noreferrer">Find your regional SES endpoint</a>'
-        : "Provider SMTP host"
-    output.innerHTML = `<dl><dt>Server</dt><dd>${server}</dd>
-      <dt>Port</dt><dd>${esc(port)}</dd>
-      <dt>Username</dt><dd>${esc(username)}</dd>
-      <dt>Password</dt><dd>${esc(password)}</dd></dl>
-      ${host ? btn("copy-host", "Copy server", "link") : ""}
-      <p>${esc(note)}</p>
-      <p>Direct SMTP bypasses OwnMX rules. Revoke these credentials at the provider.</p>`
-    output.querySelector('[data-do="copy-host"]')?.addEventListener("click", (event) =>
-      copyValue(event.currentTarget, host).catch((error) => {
-        dialog.querySelector("[role=alert]").textContent = error.message
-      }),
-    )
-  }
-  sender.addEventListener("change", () => {
-    const guideSender = $("#guide-send")
-    if (guideSender) {
-      guideSender.value = sender.value
-      guideSender.dispatchEvent(new Event("change", { bubbles: true }))
-    } else remember(domain, { ...saved, send: sender.value })
-    display()
-  })
-  display()
+  bindCopy("copy-from", alias.address)
+  directSettings(domain, preferences(domain, alias, state))
+}
+
+// A navigation or sign-out may replace the form before the request finishes.
+function currentForm() {
+  const form = dialog.querySelector("form")
+  return () => dialog.open && form.isConnected
 }
 
 export function confirmSubmission(action, a, api) {
@@ -303,8 +347,10 @@ export function confirmSubmission(action, a, api) {
         "Create app password",
         "<p>This replaces any existing OwnMX password for this alias.</p>",
         async () => {
+          const current = currentForm()
           const { password } = await api("password", "POST", { address: a.address })
           a.hasPassword = true
+          if (!current()) return
           modal(
             "App password",
             `<p>Save this password now. It won’t be shown again.</p><input aria-label="App password" readonly value="${esc(password)}">${btn("copy-password", "Copy password", "link")}`,
@@ -318,8 +364,10 @@ export function confirmSubmission(action, a, api) {
         "Revoke password",
         "<p>Clients using this password will stop sending.</p>",
         async () => {
+          const current = currentForm()
           await api("password", "DELETE", { address: a.address })
           a.hasPassword = false
+          if (!current()) return
           dialog.close()
           notify("Password revoked")
         },
@@ -328,19 +376,23 @@ export function confirmSubmission(action, a, api) {
       break
     case "test":
       modal(
-        "Send a test email",
+        "Test Worker sending",
         `<p>From ${esc(a.address)} via ${names[a.provider]}</p>
         <label>Recipient<input type="email" name="to" required value="${esc(a.destinations[0])}"></label>
-        <small>Use a recipient allowed by your provider and Worker settings. Confirm delivery in the receiving inbox.</small>`,
+        <small>Choose an allowed recipient. This checks the Worker API. Send a separate message from Gmail to test direct SMTP.</small>`,
         async (form) => {
-          await api("send", "POST", {
-            address: a.address,
-            to: form.get("to"),
-            subject: "OwnMX delivery test",
-            text: "Your outbound email configuration is working.",
-          })
-          dialog.close()
-          notify("Test accepted by provider")
+          const current = currentForm()
+          const message = workerTest(a.address, form.get("to"))
+          await api("send", "POST", message)
+          if (!current()) return
+          modal(
+            "Provider accepted the test",
+            `<p>Check the inbox and spam folder for <strong>${esc(message.to)}</strong>.</p>
+            <dl><dt>Subject</dt><dd>${esc(message.subject)}</dd></dl>
+            ${btn("copy-subject", "Copy subject", "link")}
+            <p>If the message is missing, check your provider’s log before sending again.</p>`,
+          )
+          bindCopy("copy-subject", message.subject)
         },
         "Send test",
       )

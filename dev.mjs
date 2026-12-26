@@ -235,6 +235,7 @@ const assetHeaders = Object.fromEntries(
 )
 const assets = new Map([
   ["/index.html", "text/html"],
+  ["/start.js", "text/javascript"],
   ["/app.js", "text/javascript"],
   ["/ui.js", "text/javascript"],
   ["/aliases.js", "text/javascript"],

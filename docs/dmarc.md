@@ -12,6 +12,8 @@ Each bar groups messages by the UTC date OwnMX received the report. Receivers ca
 
 In this sample, 482 of 492 messages passed. Under **Received reports**, open the first report. Two messages from `203.0.113.4` failed both SPF and DKIM alignment. **Disposition** is `none`, so the receiver reported no DMARC action on those messages. A failed check alone doesn’t tell you whether a message reached the inbox.
 
+Choose **With failures only** to narrow the list. The chart still covers all reports. Above the list, **Failed sources** ranks up to five IPs by failed messages across the full window. In this sample, one source accounts for all 10 failures across five reports. Compare unfamiliar IPs with your senders before changing policy.
+
 ## Setup
 
 1. In **DMARC**, select a managed domain. Check that `dmarc-reports@example.org` is unused, including any patterns that deliver to an existing mailbox. Choose **Enable processor**. This reserves the exact address locally ahead of wildcard rules. An existing exact alias blocks reservation.

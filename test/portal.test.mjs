@@ -5,7 +5,7 @@ import test from "node:test"
 
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8")
 
-test("every portal module is reachable from app.js and served by the local preview", () => {
+test("every portal module is reachable from start.js and served by the local preview", () => {
   const root = new URL("../public/", import.meta.url)
   const preview = read("dev.mjs")
   const modules = new Set()
@@ -19,11 +19,12 @@ test("every portal module is reachable from app.js and served by the local previ
       preview.includes('["/' + file + '", "text/javascript"]'),
       "Missing preview route for " + file,
     )
-    for (const [, next] of code.matchAll(/from "\.\/([\w-]+\.js)"/g)) visit(next)
+    for (const [, next] of code.matchAll(/(?:from |import\()"\.\/([\w-]+\.js)"/g)) visit(next)
     active.delete(file)
     modules.add(file)
   }
-  visit("app.js")
+  assert.match(read("public/index.html"), /type="module" src="\/start\.js"/)
+  visit("start.js")
   assert.deepEqual(modules, new Set(readdirSync(root).filter((path) => path.endsWith(".js"))))
 })
 

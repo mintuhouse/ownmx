@@ -67,6 +67,10 @@ function modal(title, body, submit, save = "Save changes") {
   dialog.innerHTML = `<form><div class="top"><h2 id="dialog-title">${title}</h2>${btn("dismiss", icon("close"), "plain")}</div>
     ${body}<p role="alert"></p>${submit ? `<div class="actions">${btn("dismiss", "Cancel")}<button class="${/^(Delete|Disconnect) /.test(save) ? "danger" : "primary"}">${save}</button></div>` : ""}</form>`
   if (!dialog.open) dialog.showModal()
+  else {
+    dialog.scrollTop = 0
+    dialog.querySelector('[data-do="dismiss"]').focus({ preventScroll: true })
+  }
   dialog.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault()
     if (!submit) return
@@ -96,15 +100,18 @@ function modal(title, body, submit, save = "Save changes") {
 async function copyValue(target, value) {
   try {
     await navigator.clipboard.writeText(value)
-    const label = target.textContent
+    const label = [...target.childNodes]
     target.textContent = "Copied"
     target.disabled = true
     setTimeout(() => {
-      target.textContent = label
+      target.replaceChildren(...label)
       target.disabled = false
     }, 1600)
   } catch {
-    const input = dialog.querySelector("input[readonly]")
+    const root = target.closest("dialog, main")
+    const input = [...(root?.querySelectorAll("input[readonly]") ?? [])].find(
+      (field) => field.value === value,
+    )
     input?.select()
     throw new Error("Select the value and copy it manually.")
   }

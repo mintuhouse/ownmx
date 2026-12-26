@@ -16,7 +16,7 @@ export function showAliases(content, { aliases }) {
         <select id="filter" aria-label="Filter by status"><option>All statuses</option><option>Enabled</option><option>Paused</option></select></label>
       ${btn("create", icon("add", 19) + "New alias", "primary")}</div>
       <div class="table"><div class="row labels"><span>Alias</span><span>Forwards to</span><span>Mail client</span><span>Forwarding</span></div><div id="rows"></div></div>
-      <p id="count"></p>`
+      <p id="count" role="status"></p>`
   $("#search").addEventListener("input", rows)
   $("#filter").addEventListener("change", rows)
   rows()
@@ -38,7 +38,7 @@ export function showAliases(content, { aliases }) {
       ${a.destinations.length > 1 ? `<span class="extra">+${a.destinations.length - 1}</span>` : ""}</button>
     <button class="plain sending" data-do="client" aria-label="Client settings for ${esc(a.address)}">${icon("sending", 16)} Settings</button>
     <button class="status ${a.enabled ? "on" : ""}" data-do="toggle" aria-label="${a.enabled ? "Pause" : "Activate"} ${esc(a.address)}">${a.enabled ? "Enabled" : "Paused"}</button>
-    <button class="plain more" data-do="more" aria-label="Actions for ${esc(a.address)}">${icon("more", 19)}</button>
+    <button class="plain more" data-do="more" aria-expanded="false" aria-label="Actions for ${esc(a.address)}">${icon("more", 19)}</button>
   </div>`,
         )
         .join("") ||
@@ -55,17 +55,21 @@ export function showAliases(content, { aliases }) {
   }
 }
 export function showDestinations(content, { aliases }) {
-  const destinations = [...new Set(aliases.flatMap((a) => a.destinations))].toSorted((a, b) =>
-    a.localeCompare(b),
-  )
-
+  const inboxes = new Map()
+  for (const alias of aliases) {
+    for (const address of alias.destinations) {
+      if (!inboxes.has(address)) inboxes.set(address, [])
+      inboxes.get(address).push(alias)
+    }
+  }
+  const destinations = [...inboxes.keys()].toSorted((a, b) => a.localeCompare(b))
   content.innerHTML = `<p>Confirm each inbox in Cloudflare before forwarding. Select an alias to edit its destinations.</p>
       <div class="table">${
         destinations
           .map(
             (d) =>
-              `<div class="line">${person(d)}<div class="links">${aliases
-                .filter((a) => a.destinations.includes(d))
+              `<div class="line">${person(d)}<div class="links">${inboxes
+                .get(d)
                 .map(
                   (a) =>
                     `<span data-address="${esc(a.address)}">${btn("edit", esc(a.address) + (a.enabled ? "" : " · Paused"), "link")}</span>`,
@@ -224,16 +228,21 @@ export function menu(a, target) {
   box.innerHTML =
     btn("edit", icon("edit") + "Edit alias") +
     btn("copy", icon("copy") + "Copy address") +
-    btn("guide", icon("activity") + "Check forwarding") +
+    btn("guide", icon("setup") + "Check forwarding") +
+    btn("alias-activity", icon("activity") + "View activity") +
     btn("toggle", a.enabled ? icon("pause") + "Pause alias" : icon("play") + "Activate alias") +
     btn("client", icon("sending") + "Connect client") +
     btn("delete", icon("trash") + "Delete alias", "red")
+  target.setAttribute("aria-expanded", "true")
   target.after(box)
   if (box.getBoundingClientRect().bottom > innerHeight) box.classList.add("up")
   box.firstElementChild.focus()
 }
 export function closeMenu() {
-  $(".menu")?.remove()
+  const box = $(".menu")
+  if (!box) return
+  box.previousElementSibling.setAttribute("aria-expanded", "false")
+  box.remove()
 }
 
 export function confirmAlias(action, a, setup, change) {

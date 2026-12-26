@@ -48,7 +48,7 @@ Stay in the `ownmx` directory. Sign in to Wrangler 4 with a Cloudflare account t
 
 ## Connect one address
 
-Verify a destination inbox outside your managed domains in Cloudflare. In OwnMX, choose **Domains → Review DNS**. If a lookup is incomplete, **Retry DNS** repeats the read-only checks.
+In OwnMX, choose **Domains → Review DNS**. If a lookup is incomplete, **Retry DNS** repeats the read-only checks. If there’s no verified inbox for automatic setup, add a destination outside your managed domains in Cloudflare Email Routing. Confirm the email in that inbox, then choose **Recheck inboxes** in the same dialog.
 
 - **Unused domain.** Confirm nobody sends or receives mail on the domain or its subdomains. Six empty checks alone cannot establish that. Choose **Allow email setup in Cloudflare**, review the alias and inbox, then **Activate email**. This adds routing, transactional sending and a DMARC `p=reject` policy that can affect subdomains. [Keep Setup open until activation finishes](cloudflare.md#activate-email-on-an-unused-domain).
 - **Cloudflare already receives mail.** Choose **Connect domain** and create an alias. Connect only an **Empty** exact route. Leave external rules alone. If you see **Conflict**, choose another address.
@@ -56,14 +56,17 @@ Verify a destination inbox outside your managed domains in Cloudflare. In OwnMX,
 
 ## Test both directions
 
-1. **Receive first.** Wait for Cloudflare Email Routing to show **Enabled**. Send a unique subject to your alias from a different mailbox. Refresh **Setup** and confirm the message arrived in your inbox.
+1. **Receive first.** In **Setup**, resolve any **Wait before testing** message. Mail can bounce while Cloudflare Email Routing shows **Syncing**. Wait for **Enabled**, then choose **Recheck Cloudflare**. Send a unique subject to your alias from a different mailbox. Choose **Refresh** in the forwarding check and compare the latest attempt’s timestamp with your test. Confirm receipt in each inbox.
 2. **Send from the alias.** Choose SES for general correspondence or Cloudflare for transactional mail. [Verify your domain and create SMTP credentials](manual.md#send-with-cloudflare-or-ses). In **Sending → Client settings**, select your provider. Enter those settings in Gmail under **Accounts and Import → Send mail as** and confirm the forwarded verification email.
 3. **Check the received copy.** Send directly from your alias to a mailbox you can inspect. In Gmail, open **Show original** and check SPF, DKIM and DMARC. Forwarding can change the envelope, so use the direct message for this check.
 
 ## If a test fails
 
+Choose **View activity** from an alias’s menu or **Review activity** in Setup. This selects the alias for you. Filter by **Failures** and expand an event for next steps. Use **All aliases** to include addresses you’ve since removed. Direct SMTP activity lives at the sending provider.
+
 - **Setup pending** can take a few minutes. Use **Retry setup** after propagation. For **Review required**, inspect Cloudflare first. Some changes may already have succeeded.
 - **Missing mail.** Gmail can hide a copy sent back to the same inbox. Check **Activity**, spam and the destination inbox before resending.
+- **Partial forwarding.** Choose **Review activity** to see attempts for the alias. A result like **Forwarded to 1 of 2** means one destination accepted the forward. Check each inbox and Cloudflare’s activity log. Resending to the alias could duplicate a successful forward.
 - **Blocked send.** A bounce during setup can block later delivery. [Check the sending log and suppression list](cloudflare.md#if-a-test-bounces) for both addresses.
 
 ## Disconnect safely

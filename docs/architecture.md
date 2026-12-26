@@ -13,6 +13,8 @@ Gmail using provider SMTP goes directly to the provider.
 
 ## Who can change what
 
+The dashboard loads `public/start.js` and its shared controls first. The Worker checks access before returning settings. Only then does the browser load the workspace in `public/app.js`. An empty installation skips alias and collector queries. For managed domains, D1 returns a password indicator without returning password hashes to the dashboard handler.
+
 The optional portal in `public/` and the [admin CLI](headless.md) call the same HTTP API. Removing the static assets keeps the API available. `src/cloudflare-auth.ts` checks the configured owner and account. Cloudflare setup requires the owner's browser session, the correct origin for writes and the relevant OAuth permissions.
 
 CLI sessions carry no Cloudflare credentials. Separate [MCP grants](chatgpt.md) allow clients to read summaries across managed domains and subscribe to events. They cannot change routes or send mail.
