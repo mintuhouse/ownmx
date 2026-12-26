@@ -5,6 +5,7 @@ export default defineConfig({
     semi: false,
     overrides: [{ files: ["*.jsonc"], options: { trailingComma: "none" } }],
     ignorePatterns: [
+      "public/vendor/**",
       "wrangler.jsonc",
       ".wrangler/**",
       "dist/**",
@@ -14,7 +15,14 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: ["wrangler.jsonc", ".wrangler/**", "dist/**", ".env*", ".dev.*"],
+    ignorePatterns: [
+      "public/vendor/**",
+      "wrangler.jsonc",
+      ".wrangler/**",
+      "dist/**",
+      ".env*",
+      ".dev.*",
+    ],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -123,6 +131,18 @@ export default defineConfig({
         files: ["public/**/*.js", "docs/assets/*.js"],
         env: { browser: true },
         rules: { "no-alert": "error", "no-undef": "error" },
+      },
+      // Node’s test runner owns the promises returned by top-level test registrations.
+      {
+        files: ["test/**/*.test.mjs"],
+        rules: {
+          "typescript/no-floating-promises": [
+            "error",
+            {
+              allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: "test" }],
+            },
+          ],
+        },
       },
       { files: ["**/*.mjs"], env: { node: true }, rules: { "no-undef": "error" } },
     ],

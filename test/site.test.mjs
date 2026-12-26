@@ -42,7 +42,7 @@ test("the public site links every guide and serves its local assets", () => {
   }
   for (const [, href] of (home + layout).matchAll(/(?:href|src|poster)="([^"]+)"/g)) {
     if (href.startsWith("http") || href.startsWith("{{")) continue
-    const [path, id] = href.split("#")
+    const [path, id] = href.replace(/\?v=\d+$/, "").split("#")
     const local = path.replace(/\.html$/, ".md")
     assert.ok(existsSync(new URL("docs/" + local, root)), href)
     if (id)
@@ -82,5 +82,25 @@ test("each narrated demo has English captions and written steps for all six scen
       const end = Number(times[2])
       assert.ok(index * 5 <= start && start < end && end <= (index + 1) * 5, cue)
     }
+  }
+})
+
+test("dashboard guide links resolve to published pages and sections", () => {
+  const links = [...read("public/app.js").matchAll(/guide: "([^"]+)"/g)]
+  assert.ok(links.length)
+  for (const [, url] of links) {
+    const [page, id] = url.split("#")
+    const name = page.replace(/\.html$/, ".md")
+    assert.ok(guides.includes(name), page)
+    if (id) assert.ok(hasSection("docs/" + name, id), url)
+  }
+})
+
+test("both local demo commands match disposable preview modes", () => {
+  const script = read("dev.mjs")
+  for (const mode of ["discover", "sample"]) {
+    assert.ok(home.includes('value="' + mode + '"'))
+    assert.ok(script.includes('process.argv.includes("--' + mode + '")'))
+    assert.ok(read("README.md").includes("npm run dev -- --" + mode))
   }
 })

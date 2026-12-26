@@ -1,5 +1,7 @@
 import { btn, dialog, esc, icon, notify, modal, copyValue } from "./ui.js"
-import { alignmentTotals } from "./flow.js"
+import { alignmentTotals, dailyAlignment } from "./flow.js"
+import { alignmentOverview, drawChart } from "./metrics.js"
+
 const reportTime = (seconds) =>
   new Date(seconds * 1000).toISOString().slice(0, 16).replace("T", " ")
 
@@ -7,8 +9,10 @@ function reportDetails(report) {
   const { total, failed } = alignmentTotals(report.rows)
   return `<details class="report">
     <summary><strong><bdi>${esc(report.reporter)}</bdi></strong>
-      · Received ${reportTime(report.received)} UTC · ${total.toLocaleString()} messages
-      <span class="${failed ? "red" : "muted"}">· ${failed.toLocaleString()} failed</span></summary>
+      <span class="muted">Received ${reportTime(report.received)} UTC</span>
+      <span>${total.toLocaleString()} ${total === 1 ? "message" : "messages"}</span>
+      <span class="${failed ? "red" : "muted"}">${failed.toLocaleString()} failed</span>
+      ${icon("down", 16)}</summary>
     <p>${reportTime(report.begin)} – ${reportTime(report.end)} UTC · Reported policy <code>p=${esc(report.policy)}</code></p>
     <div tabindex="0" role="region" aria-label="Authentication by source IP"></div>
   </details>`
@@ -59,24 +63,21 @@ export async function showDmarc(content, { api, domain, state, byAddress, load }
     const data = await api("dmarc?" + new URLSearchParams({ domain }))
     if (!content.isConnected || data.domain !== domain) return
     const { reports, enabled, days } = data
-    const { total, passed, failed } = alignmentTotals(reports.flatMap((report) => report.rows))
+    const daily = dailyAlignment(reports)
     content.innerHTML = `<div class="tools setup-head"><h2>Last ${esc(days)} days</h2>
       ${btn("refresh", "Refresh")}</div>
       ${
         reports.length
-          ? `<dl class="table report-counts">
-        <div><dt>Reports</dt><dd>${reports.length}</dd></div>
-        <div><dt>Messages</dt><dd>${total.toLocaleString()}</dd></div>
-        <div><dt>DMARC passed</dt><dd>${passed.toLocaleString()}</dd></div>
-        <div><dt>DMARC failed</dt><dd class="${failed ? "red" : ""}">${failed.toLocaleString()}</dd></div>
-      </dl>
-      <p class="tip">DMARC passes when SPF or DKIM passes with alignment to the From domain. Reporters and counts are unverified. Confirm unfamiliar sources before changing policy.</p>
+          ? `${alignmentOverview(daily, reports.length)}
+      <p class="tip">DMARC passes when SPF or DKIM passes and aligns with the From domain. Reporters and counts are unverified. Check unfamiliar sources before changing policy.</p>
+      <h2>Received reports</h2>
       <div class="table">${reports.map(reportDetails).join("")}</div>`
           : `<p>${enabled ? "No reports received yet. Check the route and rua entry below. Participating receivers usually report daily after seeing your mail." : "Enable the processor and complete the two provider steps to start collecting aggregate reports."}</p>`
       }
       <p class="tip">OwnMX keeps report summaries and source IPs for up to ${esc(days)} days. It discards raw messages.</p>
       <details class="migration" ${reports.length ? "" : "open"}><summary>Report collection · ${enabled ? "Enabled" : "Off"}</summary>
       ${reportSetup(data, state, byAddress)}</details>`
+    if (reports.length) void drawChart(content, daily)
     content.querySelectorAll(".report").forEach((details, index) => {
       details.addEventListener("toggle", () => {
         const box = details.querySelector("div")

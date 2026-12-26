@@ -2,6 +2,12 @@
 
 OwnMX summarizes aggregate feedback for a selected domain. It does not request forensic reports, change policy based on a report or automatically edit DNS. Apply migration 0010 before deploying. Keep the scheduled trigger enabled for expiry.
 
+## Read the chart
+
+Each bar groups messages by the UTC date OwnMX received the report. Receivers can report on overlapping periods. The chart only includes dates with reports, so a gap doesn’t prove that mail stopped. Expand **Daily counts** for exact totals or open a report to check individual sources.
+
+To explore two weeks of fictional reports, run `npm run dev -- --sample` from the [local checkout](quickstart.md#try-the-local-demo) and open [DMARC](http://127.0.0.1:8787/#dmarc).
+
 ## Setup
 
 1. In **DMARC**, select a managed domain. Check that `dmarc-reports@example.org` is unused, including any patterns that deliver to an existing mailbox. Choose **Enable processor**. This reserves the exact address locally ahead of wildcard rules. An existing exact alias blocks reservation.

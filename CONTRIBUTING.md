@@ -9,10 +9,21 @@ With Node.js 24.12 or newer, run `npm test` from the checkout. The offline suite
 Choose a starting point and open [the local preview](http://127.0.0.1:8787). Keep it on loopback because it signs you in automatically. Stop the server before switching modes.
 
 - `npm run dev -- --discover` starts onboarding with simulated Cloudflare domains.
+- `npm run dev -- --sample` starts the dashboard with aliases, delivery activity and two weeks of DMARC reports.
 - `npm run dev -- --empty` starts with configured domains and no aliases.
 - `npm run dev` keeps sample data and changes in `.dev.sqlite` between runs.
 
-The first two modes discard changes on exit. Use fictional addresses such as `sales@example.com` and mock provider responses. Keep real messages, credentials, local configuration, database files and deployment output out of commits and screenshots.
+The first three modes discard changes on exit. Use fictional addresses such as `sales@example.com` and mock provider responses. Keep real messages, credentials, local configuration, database files and deployment output out of commits and screenshots.
+
+## Browser assets
+
+The dashboard and public docs serve their own fonts and scripts. Keep these assets local and include the upstream licenses.
+
+- `npm run build:ui` uses Vite+ to rebuild `public/vendor/ai-ui.js` from `scripts/ai-ui.js` after a locked install. The two stream helpers from Vercel AI SDK 7.1.20 are the only public exports. Tests and deployments use the checked-in bundle. Keep transports, telemetry and model providers out of it.
+- `public/vendor/chart.umd.min.js` is the unmodified browser file from `chart.js@4.6.4/dist`, including `@kurkle/color@0.6.6` (MIT). It loads only for a populated DMARC chart.
+- Both copies of `Geist.woff2` come from `geist@1.10.0/dist/fonts/geist-sans/Geist-Variable.woff2` (SIL OFL 1.1). Pages and the Worker publish from separate directories.
+
+When updating these files, check the source archives against npm integrity metadata, review the contents and update the asset hashes in `test/portal.test.mjs`. Exercise the preview without external network access.
 
 ## Make a change
 

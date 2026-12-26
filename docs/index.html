@@ -10,6 +10,7 @@
     />
     <link rel="canonical" href="https://mintuhouse.github.io/ownmx/" />
     <link rel="icon" href="assets/mark.svg" />
+    <link rel="stylesheet" href="assets/fonts.css" />
     <link rel="stylesheet" href="assets/site.css" />
     <meta property="og:title" content="OwnMX — Your domain. Your inbox." />
     <meta property="og:type" content="website" />
@@ -19,16 +20,17 @@
       content="Self-host email forwarding and reply from your domain with the mail app you already use."
     />
     <meta property="og:image" content="https://mintuhouse.github.io/ownmx/assets/setup.jpg" />
-    <script defer src="assets/site.js"></script>
+    <script defer src="assets/site.js?v=2"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <header>
       <nav class="wrap" aria-label="Main">
         <a class="brand" href="./"
-          ><img src="assets/mark.svg" alt="" width="36" height="36" />OwnMX</a
+          ><img src="assets/mark.svg" alt="" width="30" height="30" />OwnMX</a
         >
         <a href="#walkthroughs">Demos</a>
+        <a href="#questions">FAQ</a>
         <a href="quickstart.html">Docs</a>
         <a class="repo" href="https://github.com/mintuhouse/ownmx"
           >GitHub <span aria-hidden="true">↗</span></a
@@ -38,32 +40,79 @@
     <main id="main">
       <section class="sky">
         <div class="wrap">
-          <h1>Your domain.<br />Same inbox.</h1>
-          <p>
-            Forward mail from your own domain to Gmail or any inbox. Reply from the same address in
-            the mail app you already use.
-          </p>
-          <div class="actions">
-            <a class="primary" href="deploy.html">Deploy to Cloudflare</a>
-            <a class="play" href="#walkthroughs"
-              ><svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8" />
-                <path d="M10 7.5 17 12l-7 4.5z" fill="currentColor" /></svg
-              >Watch demo</a
-            >
+          <div class="lead">
+            <h1>Your domain.<br />Same inbox.</h1>
+            <p>
+              Forward email from your domain to Gmail or any other inbox. Reply from the same
+              address with your mail app and SMTP provider.
+            </p>
+            <div class="actions">
+              <a class="primary" href="deploy.html">
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M6 18H5a4 4 0 0 1-.3-8A7 7 0 0 1 18 8a5 5 0 0 1 .5 10H18M12 21V10m-4 4 4-4 4 4"
+                  />
+                </svg>
+                Deploy to Cloudflare
+              </a>
+              <a class="play" href="#walkthroughs">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8" />
+                  <path d="M10 7.5 17 12l-7 4.5z" fill="currentColor" />
+                </svg>
+                Watch demo
+              </a>
+            </div>
+            <small>Open source under MIT. Runs on one Cloudflare Worker.</small>
           </div>
-          <small>Open source. Self-hosted on one Cloudflare Worker.</small>
+          <img class="mail" src="assets/flight.svg" width="640" height="540" alt="" />
+        </div>
+      </section>
+      <section class="overview" aria-label="What you can do with OwnMX">
+        <div class="wrap">
+          <a href="cloudflare.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="3" />
+              <path d="m3 7 7.5 6a2.5 2.5 0 0 0 3 0L21 7" />
+            </svg>
+            <h2>Route your mail</h2>
+            <p>Send each alias to one or more inboxes. Add a wildcard or catch-all for the rest.</p>
+          </a>
+          <a href="dmarc.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 2 8.5 3.5V11Q20 18 12 22 4 18 3.5 11V5.5Z" />
+              <path d="m8.5 11.5 2.5 2.4 4.8-5" />
+            </svg>
+            <h2>Check authentication</h2>
+            <p>See who sends from your domain and spot SPF or DKIM failures in DMARC reports.</p>
+          </a>
+          <a href="headless.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="m6 9 3 3-3 3m6 0h5" />
+            </svg>
+            <h2>Run it headless</h2>
+            <p>Manage aliases from the CLI or your own app. Follow delivery events over the API.</p>
+          </a>
         </div>
       </section>
       <section id="walkthroughs" class="wrap tours">
         <div class="intro">
           <h2>Set up your first address</h2>
-          <p>
-            Start with a domain you own. OwnMX checks where mail goes before you change anything.
-          </p>
+          <p>Choose the walkthrough that matches your domain. Both show how to undo the change.</p>
           <div class="choices">
             <a href="#domain" aria-controls="domain">A new domain <small>0:30</small></a>
-            <a href="#route" aria-controls="route">An existing mail route <small>0:30</small></a>
+            <a href="#route" aria-controls="route">An existing domain <small>0:30</small></a>
           </div>
           <a href="quickstart.html">Follow the quickstart</a>
         </div>
@@ -142,16 +191,23 @@
         <div class="wrap split">
           <div>
             <h2>Try it on your laptop</h2>
-            <p>Use Git and Node.js 24.12+ or 26. The demo uses sample domains and sends no mail.</p>
+            <p>
+              Use Git and Node.js 24.12+ or 26. Both previews use sample domains and send no mail.
+            </p>
             <p>
               Once it starts, open <a href="http://127.0.0.1:8787/#domains">the local dashboard</a>.
             </p>
           </div>
           <div class="terminal">
-            <button type="button" hidden>Copy</button>
+            <span>Terminal</span>
+            <div class="modes" role="group" aria-label="Local preview" hidden>
+              <button type="button" aria-pressed="true" value="discover">First setup</button>
+              <button type="button" aria-pressed="false" value="sample">Mail history</button>
+            </div>
+            <button class="copy" type="button" aria-live="polite" hidden>Copy</button>
             <pre><code>git clone https://github.com/mintuhouse/ownmx.git
 cd ownmx
-npm run dev -- --discover</code></pre>
+npm run dev -- --<span id="mode">discover</span></code></pre>
           </div>
         </div>
       </section>
@@ -195,6 +251,14 @@ npm run dev -- --discover</code></pre>
               Yes. Use the <a href="headless.html">CLI and HTTP API</a> to manage aliases. Give
               <a href="chatgpt.html">ChatGPT or another MCP client</a> read-only access to routing
               summaries.
+            </p>
+          </details>
+          <details>
+            <summary>Where does my data go?</summary>
+            <p>
+              Messages go to your inbox. OwnMX keeps settings and delivery history in your
+              Cloudflare D1 database. Ask OwnMX answers common questions about this data in your
+              browser. It sends no questions or reports to a model.
             </p>
           </details>
           <details>

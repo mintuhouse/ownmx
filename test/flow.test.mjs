@@ -8,6 +8,7 @@ import {
   aliasAddress,
   domainCatalog,
   describe,
+  eventCounts,
   routeCheck,
   routePresentation,
   parseTargets,
@@ -20,6 +21,21 @@ function event(action, failed = 0, address = alias.address) {
     data: { alias: address, action, failed, succeeded: 2 - failed },
   }
 }
+
+test("activity counts visible events once, including partial failures", () => {
+  const events = [
+    { name: "mail.failed", ...event("forward", 1) },
+    { name: "mail.forwarded", ...event("forward") },
+    { name: "mail.failed", ...event("submit", 2) },
+    { name: "alias.changed", ...event("created") },
+  ]
+  assert.equal(eventCounts([]).size, 0)
+  assert.deepEqual(Object.fromEntries(eventCounts(events)), {
+    "mail.failed": 2,
+    "mail.forwarded": 1,
+    "alias.changed": 1,
+  })
+})
 
 test("route check uses current settings and incoming mail only", () => {
   const good = event("forward")

@@ -17,6 +17,7 @@ OwnMX is a single-owner, low-volume email router. Keep the Worker and the option
 | Cloudflare inventory, routes and setup | `src/cloudflare-client.ts`, `src/cloudflare-domains.ts`, `src/cloudflare-route.ts`, `src/mail-setup.ts`                     |
 | Incoming mail and matching             | `src/mail.ts`, `src/rules.ts`, `src/pattern.ts`                                                                             |
 | Provider adapters and SMTP             | `src/delivery.ts`, `src/smtp.ts`, `src/permissions.ts`                                                                      |
+| Dashboard charts and local answers     | `public/metrics.js`, `public/answers.js`, `public/assistant.js`, `scripts/build-ui.mjs`                                     |
 | Portal shell and shared controls       | `public/app.js`, `public/ui.js`, `dev.mjs`                                                                                  |
 | Domain setup and migration             | `public/domains.js`, `public/forwarding.js`, `public/providers.js`, `public/setup.js`, `public/migration.js`, `src/dns*.ts` |
 | Aliases, rules, activity and DMARC     | `public/aliases.js`, `public/rules.js`, `public/activity.js`, `public/dmarc.js`, `public/flow.js`, `src/dmarc.ts`           |
@@ -41,5 +42,7 @@ For authorized GitHub commits use `gh api graphql` with `createCommitOnBranch` a
 ## Website and templates
 
 GitHub Pages publishes `docs/` from `main`. Keep it separate from the private dashboard in `public/`. Use fictional data from the disposable preview for public examples. Check the walkthroughs against current UI labels and update their text alternatives when they change.
+
+Keep [browser assets](CONTRIBUTING.md#browser-assets) self-hosted. Ask OwnMX may read the selected domain’s summaries. Keep questions in the browser and preserve the read-only boundary.
 
 Keep the public `wrangler.toml` for the [Cloudflare button](docs/deploy.md) aligned with `wrangler.example.jsonc`. The template ID is a placeholder. Never copy deployment identifiers, secrets or live permissions into either file. The button targets the operator’s copy. Use an explicit private config for manual deployments.

@@ -12,11 +12,12 @@ const origin = new URL("http://127.0.0.1:8787")
 const file = new URL("./.dev.sqlite", import.meta.url)
 const discover = process.argv.includes("--discover")
 const empty = discover || process.argv.includes("--empty")
-const firstRun = !empty && !existsSync(file)
+const sample = !empty && process.argv.includes("--sample")
+const firstRun = !empty && (sample || !existsSync(file))
 const mailDomain = "pinepost.example"
 const verifiedInbox = "maya.chen@example.com"
 const env = {
-  DB: empty ? database() : database(file),
+  DB: empty || sample ? database() : database(file),
   WORKER_NAME: "ownmx",
   DOMAINS: discover ? "" : "northpine.example,mail.northpine.example",
   SESSION_SECRET: crypto.randomUUID(),
@@ -54,6 +55,41 @@ if (firstRun) {
         .run()
     }),
   )
+}
+
+// A disposable dashboard with history. Never populate an existing preview DB.
+if (sample) {
+  await env.DB.prepare(
+    "INSERT INTO dmarc_collectors(domain,generation) VALUES ('northpine.example','sample')",
+  ).run()
+  const events = [
+    ["hello", "forward", 2],
+    ["billing", "submit", 1],
+    ["support", "forward", 3],
+    ["careers", "updated", 0],
+    ["hello", "forward", 1, 1],
+    ["team", "forward", 2],
+  ]
+  const insert = env.DB.prepare(
+    "INSERT INTO route_events(event_id, created_at, payload) VALUES (?, ?, ?)",
+  )
+  const now = Math.floor(Date.now() / 1000)
+  const pending = []
+  for (let i = 23; i >= 0; i--) {
+    const [local, action, succeeded, failed = 0] = events[i % events.length]
+    const time = now - 300 - i * 4 * 3600
+    const event = {
+      eventId: "evt_" + crypto.randomUUID(),
+      name: failed
+        ? "mail.failed"
+        : { forward: "mail.forwarded", submit: "mail.submitted", updated: "alias.changed" }[action],
+      timestamp: new Date(time * 1000).toISOString(),
+      data: { alias: local + "@northpine.example", action, succeeded, failed },
+      cursor: null,
+    }
+    pending.push(insert.bind(event.eventId, time, JSON.stringify(event)).run())
+  }
+  await Promise.all(pending)
 }
 
 function sampleSetup() {
@@ -190,6 +226,13 @@ async function previewRoute(url, method, reply) {
   )
 }
 
+const assetHeaders = Object.fromEntries(
+  (await readFile(new URL("./public/_headers", import.meta.url), "utf8"))
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim().split(": ")),
+)
 const assets = new Map([
   ["/index.html", "text/html"],
   ["/app.js", "text/javascript"],
@@ -204,6 +247,14 @@ const assets = new Map([
   ["/flow.js", "text/javascript"],
   ["/setup.js", "text/javascript"],
   ["/migration.js", "text/javascript"],
+  ["/answers.js", "text/javascript"],
+  ["/assistant.js", "text/javascript"],
+  ["/vendor/chart.umd.min.js", "text/javascript"],
+  ["/vendor/ai-ui.js", "text/javascript"],
+  ["/Geist.woff2", "font/woff2"],
+  ["/metrics.js", "text/javascript"],
+  ["/metrics.css", "text/css"],
+  ["/fonts.css", "text/css"],
   ["/style.css", "text/css"],
   ["/scene.svg", "image/svg+xml"],
   ["/mark.svg", "image/svg+xml"],
@@ -311,18 +362,30 @@ createServer(async (req, res) => {
       if (url.pathname === "/api/dmarc" && response.ok) {
         const view = await response.json()
         if (view.enabled && view.domain === "northpine.example" && !view.reports.length) {
-          const end = Math.floor(Date.now() / 86400000) * 86400
-          view.reports.push({
-            reporter: "Sample receiver",
-            policy: "none",
-            received: end,
-            begin: end - 86400,
-            end,
-            rows: [
-              { ip: "192.0.2.1", count: 36, disposition: "none", spf: true, dkim: true },
+          const counts = sample ? [36, 42, 28, 49, 30, 27, 16, 23, 39, 32, 28, 18, 19, 25] : [36]
+          const today = Math.floor(Date.now() / 86400000) * 86400
+          view.reports = counts.map((count, i) => {
+            const end = today - i * 86400
+            const rows = [
+              { ip: "192.0.2.1", count, disposition: "none", spf: true, dkim: true },
               { ip: "2001:db8::1", count: 5, disposition: "none", spf: false, dkim: true },
-              { ip: "203.0.113.4", count: 2, disposition: "none", spf: false, dkim: false },
-            ],
+            ]
+            if (i % 3 === 0)
+              rows.push({
+                ip: "203.0.113.4",
+                count: 2,
+                disposition: "none",
+                spf: false,
+                dkim: false,
+              })
+            return {
+              reporter: "Sample receiver",
+              policy: "none",
+              received: end,
+              begin: end - 86400,
+              end,
+              rows,
+            }
           })
         }
         res.writeHead(response.status, Object.fromEntries(response.headers))
@@ -337,7 +400,8 @@ createServer(async (req, res) => {
     }
     const asset = await readFile(new URL("./public" + path, import.meta.url))
     res.writeHead(200, {
-      "Content-Type": assets.get(path) + "; charset=utf-8",
+      ...assetHeaders,
+      "Content-Type": assets.get(path),
       "Cache-Control": "no-store",
     })
     return res.end(asset)

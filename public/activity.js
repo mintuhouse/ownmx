@@ -1,5 +1,7 @@
 import { $, btn, esc, modal } from "./ui.js"
-import { describe } from "./flow.js"
+import { describe, eventCounts } from "./flow.js"
+import { metric } from "./metrics.js"
+
 export function showActivity(content, { state, domain, byAddress, api }) {
   const setup = state.setup
   content.innerHTML = `<div class="tools activity-tools">
@@ -7,7 +9,9 @@ export function showActivity(content, { state, domain, byAddress, api }) {
       <option value="">All activity</option><option value="mail.failed">Failures</option>
       <option value="mail.forwarded">Forwards</option><option value="mail.submitted">Submissions</option>
       <option value="alias.changed">Alias changes</option></select>
+      <span id="event-scope" role="status"></span>
       ${btn("refresh-events", "Refresh")}</div>
+    <div id="event-counts"></div>
     <div class="table" id="history" aria-live="polite"></div>
     <div id="more-events"></div>
     <p class="tip">Up to 7 days and 1,000 events across all domains. Counts show Worker actions. Direct provider SMTP bypasses this history.</p>
@@ -15,11 +19,19 @@ export function showActivity(content, { state, domain, byAddress, api }) {
   const select = $("#event-type")
   const history = $("#history")
   const more = $("#more-events")
+  const scope = $("#event-scope")
+  const summary = $("#event-counts")
+  const loaded = []
   let generation = 0
   async function getEvents(cursor) {
     const sequence = ++generation
     more.replaceChildren()
-    if (!cursor) history.innerHTML = '<p class="line">Checking activity…</p>'
+    if (!cursor) {
+      loaded.length = 0
+      scope.textContent = ""
+      summary.replaceChildren()
+      history.innerHTML = '<p class="line">Checking activity…</p>'
+    }
     const params = new URLSearchParams({ domain, limit: 15 })
     if (cursor) params.set("cursor", cursor)
     if (select.value) params.set("name", select.value)
@@ -32,10 +44,21 @@ export function showActivity(content, { state, domain, byAddress, api }) {
         history.insertAdjacentHTML(
           "beforeend",
           `<div class="line" data-address="${esc(item.data.alias)}">
-          <span class="${item.name === "mail.failed" ? "red" : ""}">${esc(describe(item))}</span>
+          <span class="event-action ${item.name === "mail.failed" ? "red" : ""}" data-event="${esc(item.name)}">${esc(describe(item))}</span>
           ${a ? btn("guide", esc(a.address), "link") : esc(item.data.alias)}
           <time>${esc(new Date(item.timestamp).toLocaleString())}</time></div>`,
         )
+      }
+      loaded.push(...result.events)
+      scope.textContent = loaded.length + (loaded.length === 1 ? " event shown" : " events shown")
+      if (loaded.length && !select.value) {
+        const counts = eventCounts(loaded)
+        summary.innerHTML = `<dl class="table metrics" aria-label="Events shown by type">${[
+          ...select.options,
+        ]
+          .filter((option) => option.value)
+          .map((option) => metric(option.text, counts.get(option.value) ?? 0, option.value))
+          .join("")}</dl>`
       }
       if (!history.childElementCount)
         history.innerHTML = `<div class="empty">${select.value ? "No matching events for this domain." : "No activity recorded yet."} <a href="#setup">Check setup</a></div>`

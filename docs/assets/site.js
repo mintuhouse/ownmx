@@ -13,11 +13,26 @@ for (const link of choices) {
   link.addEventListener("click", (event) => {
     event.preventDefault()
     showDemo(link)
+    history.replaceState(null, "", link.hash)
   })
 }
 showDemo(Array.from(choices).find((link) => link.hash === location.hash) || choices[0])
 
-const copy = document.querySelector(".terminal button")
+const modes = document.querySelector(".modes")
+const buttons = modes.querySelectorAll("button")
+const local = document.querySelector(".local a")
+const copy = document.querySelector(".copy")
+document.querySelector(".terminal > span").hidden = true
+modes.hidden = false
+for (const button of buttons) {
+  button.addEventListener("click", () => {
+    for (const item of buttons) item.setAttribute("aria-pressed", String(item === button))
+    document.querySelector("#mode").textContent = button.value
+    local.hash = button.value === "sample" ? "dmarc" : "domains"
+    copy.textContent = "Copy"
+  })
+}
+
 if (navigator.clipboard) {
   copy.hidden = false
   copy.addEventListener("click", async () => {
@@ -25,7 +40,9 @@ if (navigator.clipboard) {
       await navigator.clipboard.writeText(document.querySelector(".terminal code").textContent)
       copy.textContent = "Copied"
     } catch {
-      copy.textContent = "Select the text to copy"
+      const selection = window.getSelection()
+      selection.selectAllChildren(document.querySelector(".terminal code"))
+      copy.textContent = "Selected"
     }
     setTimeout(() => {
       copy.textContent = "Copy"

@@ -6,18 +6,30 @@
     <meta name="color-scheme" content="light" />
     <title>OwnMX</title>
     <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/fonts.css" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/metrics.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <header>
+    <header hidden>
       <div class="wrap bar">
-        <a href="#aliases" class="brand"><img src="/mark.svg" width="36" alt="" />OwnMX</a>
-        <nav aria-label="Main"></nav>
-        <div id="account"></div>
+        <button id="skip" type="button">Skip to content</button>
+        <a href="#aliases" class="brand"
+          ><img src="/mark.svg" width="30" height="30" alt="" />OwnMX</a
+        >
+        <button id="menu" type="button" aria-expanded="false" aria-controls="navigation account">
+          Menu
+        </button>
+        <div id="switcher"></div>
+        <nav aria-label="Main" id="navigation"></nav>
+        <button id="account" type="button" data-do="admin"></button>
       </div>
     </header>
-    <main class="wrap" id="main"><p>Loading aliases…</p></main>
+    <main class="wrap" id="main" tabindex="-1">
+      <p class="loading" role="status">Loading OwnMX…</p>
+      <noscript>Enable JavaScript to open the dashboard.</noscript>
+    </main>
     <dialog aria-labelledby="dialog-title"></dialog>
     <div role="status" id="toast" hidden></div>
   </body>

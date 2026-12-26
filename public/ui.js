@@ -3,8 +3,13 @@ const dialog = $("dialog")
 const preview = location.host === "127.0.0.1:8787"
 const names = { cloudflare: "Cloudflare", ses: "Amazon SES" }
 const paths = {
+  ask: "M7 18l-4 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7ZM8 9h8m-8 4h5",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  user: "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
+  book: "M12 6C9 4 6 4 2 4v14c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v14",
+  external: "M6 18 18 6M7 6h11v11",
   aliases: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0v1a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8",
-  rules: "M4 3v12a4 4 0 0 0 4 4h12m-4-4 4 4-4 4M4 5a4 4 0 0 0 4 4h12m-4-4 4 4-4 4",
+  rules: "M4 3v11a4 4 0 0 0 4 4h12m-3-3 3 3-3 3M4 3a4 4 0 0 0 4 4h12m-3-3 3 3-3 3",
   destinations: "M3 11l3-7h12l3 7v8H3z M3 12h5l2 3h4l2-3h5",
   sending: "m21 3-7 18-4-8-8-4z M10 13 21 3",
   activity: "M2 12h5l3-8 4 16 3-8h5",
@@ -20,7 +25,7 @@ const paths = {
   filter:
     "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   more: "M5 12h.1M12 12h.1M19 12h.1",
-  copy: "M9 9h11v12H9zM5 15H4V3h11v2",
+  copy: "M10 9h9q2 0 2 2v8q0 2-2 2h-9q-2 0-2-2v-8q0-2 2-2ZM4 15Q3 15 3 13V5q0-2 2-2h9q2 0 2 2",
   edit: "m4 16 12-12q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   pause: "M8 5v14M16 5v14",

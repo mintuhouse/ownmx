@@ -30,6 +30,10 @@ npm run dev -- --discover
 
 Open [the demo](http://127.0.0.1:8787/#domains), choose **Review DNS** next to `pinepost.example` and click **Activate email**. Try **Disconnect email** to undo it. The demo uses sample data and sends no mail.
 
+To explore the dashboard with mail history, stop the demo and run `npm run dev -- --sample`. Check [Activity](http://127.0.0.1:8787/#activity) for partial forwards or open [DMARC reports](http://127.0.0.1:8787/#dmarc) to see which messages failed alignment. Both demos discard changes on exit.
+
+In the dashboard, **Ask OwnMX** can answer “What failed recently?” or “Which aliases are paused?” The [read-only helper](docs/architecture.md#dashboard-and-local-answers) runs in your browser without an AI service or API key.
+
 ## Guides
 
 | I want to…                             | Start here                                                                                          |

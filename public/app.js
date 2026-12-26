@@ -14,55 +14,66 @@ import { showGuide } from "./forwarding.js"
 import { client, confirmSubmission } from "./providers.js"
 import { showRules } from "./rules.js"
 import { showActivity, connector } from "./activity.js"
+import { ask } from "./assistant.js"
 import { showDmarc } from "./dmarc.js"
 const main = $("#main")
+const menuButton = $("#menu")
+const guides = "https://mintuhouse.github.io/ownmx/"
 const pages = {
   aliases: {
     label: "Aliases",
     title: "Email aliases",
     help: "Choose where each address forwards mail.",
+    guide: "quickstart.html#connect-one-address",
     show: showAliases,
   },
   destinations: {
     label: "Inboxes",
     title: "Forwarding inboxes",
     help: "See which aliases forward to each inbox.",
+    guide: "manual.html#receive",
     show: showDestinations,
   },
   rules: {
     label: "Rules",
     title: "Routing rules",
     help: "Route multiple addresses to one existing alias.",
+    guide: "manual.html#route-multiple-addresses",
     show: showRules,
   },
   sending: {
     label: "Sending",
     title: "Sending",
     help: "Connect Gmail or another mail client to your aliases.",
+    guide: "manual.html#send-with-cloudflare-or-ses",
     show: showSending,
   },
   activity: {
     label: "Activity",
     title: "Activity",
     help: "Review forwarding, submissions and alias changes.",
+    guide: "quickstart.html#if-a-test-fails",
     show: showActivity,
   },
   dmarc: {
     label: "DMARC",
     title: "DMARC reports",
     help: "See which senders pass authentication for your domain.",
+    guide: "dmarc.html",
     show: showDmarc,
   },
   setup: {
     label: "Setup",
     title: "Domain setup",
     help: "Check forwarding and review your mail records.",
+    guide: "cloudflare.html#connect-the-first-address",
     show: showGuide,
   },
   domains: {
     label: "Domains",
     title: "Domains",
     help: "Review DNS before activating email or connecting an existing domain.",
+    guide: "cloudflare.html#choose-a-domain",
     show: domainList,
   },
 }
@@ -103,14 +114,17 @@ function clearSession() {
   revision++
   state = null
   focused = null
-  $("nav").innerHTML = $("#account").innerHTML = ""
+  $("header").hidden = true
+  document.body.classList.remove("workspace")
+  $("#switcher").replaceChildren()
+  $("nav").replaceChildren()
 }
 
 function finishSetup(step) {
   clearSession()
   document.title = "Finish setup · OwnMX"
   const origin = esc(location.origin)
-  const guide = "https://mintuhouse.github.io/ownmx/deploy.html"
+  const guide = guides + "deploy.html"
   const fields = `<p>Use the production Worker URL, not a preview. If you already have a client, check its callback and the Worker settings below.</p>
     <h2>1. Register a private OAuth client</h2>
     <p>Open <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noreferrer">OAuth clients</a> in Cloudflare. Choose Authorization Code, response type Code and token authentication None (PKCE). Press Return after pasting the callback URL. Add the <a href="https://mintuhouse.github.io/ownmx/cloudflare.html" target="_blank" rel="noreferrer">five read permissions</a>.</p>
@@ -124,6 +138,7 @@ function finishSetup(step) {
     <p>Use Cloudflare to find your own ID, then save it as <code>CF_ADMIN_ID</code> in the Worker’s Variables and Secrets. Only someone who can change Worker settings can assign the owner.</p>
     <a class="primary" href="/api/cloudflare/identify">Find my user ID</a>`
   main.innerHTML = `<section class="panel login install">
+    <div class="brand"><img src="/mark.svg" width="30" height="30" alt="" />OwnMX</div>
     <h1>Finish setup</h1>
     ${new URLSearchParams(location.search).get("signin") === "denied" ? '<p role="alert">Couldn’t verify your identity. Check the client and callback URL before retrying.</p>' : ""}
     ${step === "owner" ? owner : fields}
@@ -141,13 +156,12 @@ function login(message = "") {
     history.replaceState(null, "", location.pathname + location.hash)
   }
   const back = "?returnTo=" + encodeURIComponent("/#" + currentPage())
-  main.innerHTML = `<section class="login panel">
+  main.innerHTML = `<section class="login panel sign-in">
     <h1>Sign in to OwnMX</h1>
     ${message ? '<p role="alert">' + esc(message) + "</p>" : ""}
     <p>Use the Cloudflare account that manages this installation.</p>
-    <div class="cloudflare-login">
-      <a href="/api/cloudflare/login${back}" class="primary">Sign in with Cloudflare ${icon("arrow")}</a>
-    </div>
+    <a href="/api/cloudflare/login${back}" class="primary">Sign in with Cloudflare ${icon("arrow")}</a>
+    <a href="${guides}deploy.html" target="_blank" rel="noreferrer">Deployment guide ${icon("external", 14)}</a>
   </section>`
 }
 
@@ -184,23 +198,32 @@ async function load(continuation) {
   render(continuation)
 }
 
-function render(continuation) {
-  if (!state) return
-  rememberDomain(domain)
-  page = domain ? currentPage() : "domains"
-  $("nav").innerHTML = (domain ? Object.keys(pages) : ["domains"])
+function navigationGroup(name, links) {
+  return `<div><h2>${name}</h2>${links
     .map(
       (p) =>
         `<a href="#${p}" ${p === page ? 'aria-current="page"' : ""}>${icon(p === "domains" ? "globe" : p)}${pages[p].label}</a>`,
     )
-    .join("")
-  $("#account").innerHTML = `${
+    .join("")}</div>`
+}
+
+function navigation() {
+  document.body.classList.toggle("workspace", Boolean(domain))
+  $("header").hidden = false
+  menuButton.setAttribute("aria-expanded", "false")
+  menuButton.innerHTML = icon("menu") + "Menu"
+  $("#account").innerHTML = `${icon("user", 20)} Administrator ${icon("more", 16)}`
+  $("nav").innerHTML = domain
+    ? navigationGroup("Mail", ["aliases", "destinations", "rules", "sending"]) +
+      navigationGroup("Monitoring", ["activity", "dmarc"]) +
+      navigationGroup("Configuration", ["setup", "domains"]) +
+      btn("ask", icon("ask") + "Ask OwnMX", "ask")
+    : ""
+  $("#switcher").innerHTML =
     domain && page !== "domains"
       ? `<label class="select">${icon("globe")}<span>${esc(domain)}</span>${icon("down", 15)}
     <select id="domain" aria-label="Domain" title="${esc(domain)}">${state.domains.map((d) => `<option ${d === domain ? "selected" : ""}>${esc(d)}</option>`).join("")}<option value="">Add domain…</option></select></label>`
       : ""
-  }
-    <button class="avatar" data-do="admin" aria-label="Admin account">A</button>`
   $("#domain")?.addEventListener("change", (e) => {
     if (!e.target.value) {
       location.hash = "domains"
@@ -210,10 +233,19 @@ function render(continuation) {
     focused = null
     render()
   })
+}
+
+function render(continuation) {
+  if (!state) return
+  rememberDomain(domain)
+  page = domain ? currentPage() : "domains"
+  navigation()
   const screen = pages[page]
   const title = domain ? screen.title : "Choose your first domain"
   document.title = title + " · OwnMX"
-  main.innerHTML = `<section class="hero"><h1>${title}</h1><p>${screen.help}</p></section><div id="content"></div>
+  main.innerHTML = `<div class="screen-head"><h1>${title}</h1>
+    <a class="guide" href="${guides}${screen.guide}" target="_blank" rel="noreferrer">${icon("book", 16)} Guide ${icon("external", 13)}</a>
+    <p>${screen.help}</p></div><div id="content"></div>
     ${preview ? "<footer>Local preview · Sample data only · Email delivery is disabled</footer>" : ""}`
   const content = $("#content")
 
@@ -373,6 +405,12 @@ document.addEventListener("click", async (event) => {
   if (!action || wasOpen) return
   try {
     switch (action) {
+      case "ask":
+        if (state && domain) {
+          if (menuButton.getAttribute("aria-expanded") === "true") focusContent()
+          ask({ domain, aliases: aliases(), api, pages })
+        }
+        break
       case "copy-callback":
         await copyValue(target, location.origin + "/api/cloudflare/callback")
         break
@@ -472,12 +510,34 @@ document.addEventListener("click", async (event) => {
   }
 })
 
+function focusContent() {
+  menuButton.setAttribute("aria-expanded", "false")
+  main.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
+$("#skip").addEventListener("click", focusContent)
+menuButton.addEventListener("click", () => {
+  menuButton.setAttribute(
+    "aria-expanded",
+    String(menuButton.getAttribute("aria-expanded") !== "true"),
+  )
+})
+$("header").addEventListener("click", (event) => {
+  if (event.target.closest("a")?.hash === location.hash) focusContent()
+})
 window.addEventListener("hashchange", () => {
   dialog.close()
   render()
+  focusContent()
 })
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeMenu()
+  if (event.key !== "Escape" || dialog.open) return
+  if (menuButton.getAttribute("aria-expanded") === "true") {
+    menuButton.setAttribute("aria-expanded", "false")
+    menuButton.focus()
+  }
+  $(".menu")?.previousElementSibling?.focus()
+  closeMenu()
 })
 load().catch((error) => {
   if (!$(".login")) main.textContent = error.message

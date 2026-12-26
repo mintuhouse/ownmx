@@ -93,8 +93,10 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
               ? "Available"
               : "Cloudflare" + note
           return `<div class="line zone">
-        <strong>${esc(z.domain)}</strong>
-        ${setup ? mailControls(setup, state) : `<span class="muted">${esc(label)}</span>`}
+        <div class="zone-name">${icon("globe", 20)}
+          <div><strong>${esc(z.domain)}</strong><small>${esc(label)}</small></div>
+        </div>
+        ${setup ? mailControls(setup, state) : ""}
         ${!setup && imported && state.dmarcDomains?.includes(z.domain) ? reportLink(z.domain) : ""}
         ${removable && !setup ? `<button type="button" class="link" data-disconnect="${esc(z.domain)}">Disconnect</button>` : ""}
         <button type="button" data-zone="${esc(z.domain)}" ${z.managed || ready ? "" : "disabled"}>${z.managed ? (count || setup ? "Open setup" : "Create alias") : ready ? "Review DNS" : "Waiting for activation"}${icon("arrow", 16)}</button>

@@ -20,6 +20,31 @@ export function alignmentTotals(rows) {
   return { total, passed, failed: total - passed }
 }
 
+// The receiver's reporting window can overlap another receiver's. Bucket by
+// UTC receipt date, never infer the day an individual message was sent.
+export function dailyAlignment(reports) {
+  const groups = new Map()
+  for (const report of reports) {
+    const date = new Date(report.received * 1000).toISOString().slice(0, 10)
+    if (!groups.has(date)) groups.set(date, [])
+    groups.get(date).push(...report.rows)
+  }
+  return [...groups.keys()]
+    .toSorted((a, b) => a.localeCompare(b))
+    .map((date) => {
+      const { total, passed, failed } = alignmentTotals(groups.get(date))
+      return { date, total, passed, failed }
+    })
+}
+
+// Count each visible event once, including partial failures. One event may
+// represent more than one destination.
+export function eventCounts(events) {
+  const counts = new Map()
+  for (const { name } of events) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return counts
+}
+
 // Direct SMTP and Worker SMTP permissions never imply access to the send API.
 export function canTestSending(alias, providers) {
   return Boolean(alias.enabled && alias.sendApi && alias.provider && providers[alias.provider])

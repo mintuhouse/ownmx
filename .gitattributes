@@ -4,3 +4,5 @@
 *.webp binary
 *.zip binary
 *.mp4 binary
+*.woff2 binary
+public/vendor/* linguist-vendored

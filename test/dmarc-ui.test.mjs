@@ -1,6 +1,25 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { alignmentTotals } from "../public/flow.js"
+import { alignmentTotals, dailyAlignment } from "../public/flow.js"
+
+test("chart groups by receipt day in UTC, oldest first, without inventing missing days", () => {
+  const first = Date.parse("2025-12-31T23:59:59Z") / 1000
+  assert.deepEqual(dailyAlignment([]), [])
+  assert.deepEqual(
+    dailyAlignment([
+      { received: first + 1, rows: [{ count: 11, spf: true }] },
+      { received: first + 3 * 86400, rows: [{ count: 1 }] },
+      { received: first, rows: [{ count: 2, dkim: true }] },
+      { received: first + 60, rows: [{ count: 4 }] },
+    ]),
+    [
+      { date: "2025-12-31", total: 2, passed: 2, failed: 0 },
+      { date: "2026-01-01", total: 15, passed: 11, failed: 4 },
+      { date: "2026-01-03", total: 1, passed: 0, failed: 1 },
+    ],
+  )
+  assert.throws(() => dailyAlignment([{ received: first, rows: [{ count: -1 }] }]), /Invalid DMARC/)
+})
 
 test("DMARC totals weight messages and count either aligned check once", () => {
   assert.deepEqual(alignmentTotals([]), { total: 0, passed: 0, failed: 0 })

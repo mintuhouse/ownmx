@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ page.title | escape }} · OwnMX</title>
     <link rel="icon" href="assets/mark.svg" />
+    <link rel="stylesheet" href="assets/fonts.css" />
     <link rel="stylesheet" href="assets/site.css" />
+    <link rel="stylesheet" href="assets/reader.css" />
     <link rel="canonical" href="{{ page.url | absolute_url }}" />
   </head>
   <body>
@@ -13,9 +15,11 @@
     <header>
       <nav class="wrap" aria-label="Main">
         <a class="brand" href="./"
-          ><img src="assets/mark.svg" width="36" height="36" alt="" />OwnMX</a
+          ><img src="assets/mark.svg" width="30" height="30" alt="" />OwnMX</a
         >
-        <a href="./#walkthroughs">Demos</a><a href="quickstart.html">Docs</a>
+        <a href="./#walkthroughs">Demos</a>
+        <a href="./#questions">FAQ</a>
+        <a href="quickstart.html" aria-current="page">Docs</a>
         <a class="repo" href="https://github.com/mintuhouse/ownmx"
           >GitHub <span aria-hidden="true">↗</span></a
         >
@@ -23,22 +27,71 @@
     </header>
     <div class="wrap reader">
       <nav aria-label="Documentation">
-        <a href="quickstart.html">Quickstart</a>
-        <a href="deploy.html">Deploy to Cloudflare</a>
-        <a href="cloudflare.html">Sign-in and domains</a>
-        <a href="manual.html">Mail settings</a>
-        <a href="migration.html">Migration</a>
-        <a href="dmarc.html">DMARC reports</a>
-        <a href="headless.html">CLI and API</a>
-        <a href="chatgpt.html">ChatGPT and MCP</a>
-        <a href="architecture.html">Architecture</a>
+        {% capture guides %}
+        <div class="guides">
+          <strong>Get started</strong>
+          <a
+            href="quickstart.html"
+            aria-current="{% if page.name == 'quickstart.md' %}page{% else %}false{% endif %}"
+            >Quickstart</a
+          >
+          <a
+            href="deploy.html"
+            aria-current="{% if page.name == 'deploy.md' %}page{% else %}false{% endif %}"
+            >Deploy to Cloudflare</a
+          >
+          <a
+            href="cloudflare.html"
+            aria-current="{% if page.name == 'cloudflare.md' %}page{% else %}false{% endif %}"
+            >Sign-in and domains</a
+          >
+          <strong>Manage mail</strong>
+          <a
+            href="manual.html"
+            aria-current="{% if page.name == 'manual.md' %}page{% else %}false{% endif %}"
+            >Mail settings</a
+          >
+          <a
+            href="migration.html"
+            aria-current="{% if page.name == 'migration.md' %}page{% else %}false{% endif %}"
+            >Migration</a
+          >
+          <a
+            href="dmarc.html"
+            aria-current="{% if page.name == 'dmarc.md' %}page{% else %}false{% endif %}"
+            >DMARC reports</a
+          >
+          <strong>Developers</strong>
+          <a
+            href="headless.html"
+            aria-current="{% if page.name == 'headless.md' %}page{% else %}false{% endif %}"
+            >CLI and API</a
+          >
+          <a
+            href="chatgpt.html"
+            aria-current="{% if page.name == 'chatgpt.md' %}page{% else %}false{% endif %}"
+            >ChatGPT and MCP</a
+          >
+          <a
+            href="architecture.html"
+            aria-current="{% if page.name == 'architecture.md' %}page{% else %}false{% endif %}"
+            >Architecture</a
+          >
+        </div>
+        {% endcapture %} {{ guides }}
+        <details>
+          <summary>Browse guides</summary>
+          {{ guides }}
+        </details>
       </nav>
       <main id="main">
         {{ content }}
-        <hr />
-        <a href="https://github.com/mintuhouse/ownmx/blob/main/docs/{{ page.name }}"
-          >View this guide on GitHub</a
-        >
+        <div class="guide-links">
+          <a href="https://github.com/mintuhouse/ownmx/blob/main/docs/{{ page.name }}"
+            >View this guide on GitHub</a
+          >
+          <a href="#main">Back to top</a>
+        </div>
       </main>
     </div>
   </body>

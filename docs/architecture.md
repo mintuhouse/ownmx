@@ -17,6 +17,14 @@ The optional portal in `public/` and the [admin CLI](headless.md) call the same 
 
 CLI sessions carry no Cloudflare credentials. Separate [MCP grants](chatgpt.md) allow clients to read summaries across managed domains and subscribe to events. They cannot change routes or send mail.
 
+## Dashboard and local answers
+
+The dashboard calculates activity totals from the events on screen. [DMARC reports](dmarc.md) use a separate 30-day window. Both read from the Worker and its D1 database. Chart.js runs in the browser when reports are available. No third-party analytics service receives this data.
+
+**Ask OwnMX** answers a small set of questions about the selected domain. Try “What failed recently?” or “Which aliases are paused?” It uses rules in `public/answers.js` and Vercel AI SDK UI to display progress and answers. Only recent activity and DMARC questions need an extra read from the Worker. The question stays in the browser. Closing the dialog clears it. There’s no model connection, chat history or ability to change settings.
+
+The [ChatGPT connector](chatgpt.md) is separate and optional. Enabling it shares the documented metadata with the authorized client.
+
 ## How a domain becomes managed
 
 `withDomains` in `src/cloudflare-domains.ts` combines names configured in `DOMAINS` with explicitly connected domains in D1. Discovery alone leaves a zone unmanaged. Connecting a domain leaves DNS unchanged.
