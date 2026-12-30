@@ -4,7 +4,7 @@ Use `hello@example.com` in the inbox you already check. OwnMX forwards incoming 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mintuhouse/ownmx)
 
-[Website](https://mintuhouse.github.io/ownmx/) · [Quickstart](docs/quickstart.md) · [Deployment guide](docs/deploy.md) · [Watch the demos](https://mintuhouse.github.io/ownmx/#walkthroughs)
+[Try routing in your browser](https://mintuhouse.github.io/ownmx/#playground) · [Quickstart](docs/quickstart.md) · [Deployment guide](docs/deploy.md) · [Watch the demos](https://mintuhouse.github.io/ownmx/#walkthroughs)
 
 [![OwnMX showing a verified inbox and a connected forwarding rule on a sample domain](docs/assets/setup.jpg)](https://mintuhouse.github.io/ownmx/#domain)
 
@@ -27,6 +27,14 @@ With Git and Node.js 24.12+ or 26, run the demo without installing packages.
 ```sh
 git clone https://github.com/mintuhouse/ownmx.git
 cd ownmx
+node examples/try-routing.mjs
+```
+
+The example runs the Worker against an in-memory database. Try `node examples/try-routing.mjs shop-launch shop-old`. Both addresses match `shop-*`, but the paused exact alias blocks mail to `shop-old` even with a catch-all.
+
+For the dashboard, run this from the same directory.
+
+```sh
 npm run dev -- --discover
 ```
 

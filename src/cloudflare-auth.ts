@@ -330,7 +330,7 @@ export async function cloudflareLogin(request: Request, env: Env) {
     if (session.identity !== undefined)
       return accessPage(
         "Your Cloudflare user ID",
-        `<p>In this Worker’s Settings → Variables and Secrets, add this text value as <code>CF_ADMIN_ID</code>.</p>
+        `<p>Save this value as <code>CF_ADMIN_ID</code>. For a button install, open this Worker’s Settings → Variables and Secrets. For a manual install, edit your private <code>wrangler.jsonc</code>.</p>
         <textarea rows="1" aria-label="Cloudflare user ID" readonly>${session.identity}</textarea>
         <p>Save and deploy, then return to sign in. Looking up this ID does not grant access.</p>
         <a href="/">Return to OwnMX</a>`,

@@ -369,6 +369,8 @@ test("owner lookup discloses only the caller's ID and never opens the admin port
   assert.equal(res.headers.get("cache-control"), "no-store")
   const body = await res.text()
   assert.ok(body.includes(owner))
+  assert.match(body, /wrangler\.jsonc/)
+  assert.match(body, /Variables and Secrets/)
   assert.ok(!body.includes(mock.access) && !body.includes(account))
   assert.equal(mock.revoked, true)
   assert.equal(fetcher.mock.callCount(), 3)

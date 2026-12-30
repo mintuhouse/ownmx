@@ -114,11 +114,15 @@ function finishSetup(step) {
     <h2>1. Create a private client</h2>
     <p>Open <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noreferrer">OAuth clients ↗</a> in Cloudflare. Choose <strong>Authorization Code</strong>, response type <strong>Code</strong> and token authentication <strong>None (PKCE)</strong>.</p>
     ${field("Redirect (Callback) URL", location.origin + "/api/cloudflare/callback", "Copy callback URL")}
-    <p>Press Return after pasting. Grant <strong>Read</strong> for User Details, Zone, Zone Settings, Email Routing Addresses and Email Routing Rules.</p>
-    <details><summary>Want automatic domain setup?</summary>
-      <p>Register the <a href="https://mintuhouse.github.io/ownmx/cloudflare.html" target="_blank" rel="noreferrer">optional permissions ↗</a> on the same client. OwnMX requests them separately when you choose to make changes.</p></details>
+    <p>Press Return after pasting. Under <strong>Search scopes</strong>, register permissions for the tasks you want.</p>
+    <dl>
+      <dt>Review domains</dt><dd>Everyone needs <strong>Read</strong> for User Details, Zone, Zone Settings, Email Routing Addresses and Email Routing Rules.</dd>
+      <dt>Connect routes</dt><dd>Also register <strong>Write</strong> for Email Routing Rules as optional.</dd>
+      <dt>Activate email</dt><dd>For an unused domain, include both rows above and register these optional permissions too. Select <strong>Read and Write</strong> for DNS and Email Sending, plus <strong>Write</strong> for Zone Settings.</dd>
+    </dl>
+    <p>Sign-in requests read access. OwnMX asks separately before using <a href="https://mintuhouse.github.io/ownmx/cloudflare.html" target="_blank" rel="noreferrer">optional permissions ↗</a>.</p>
     <h2>2. Set Worker variables</h2>
-    <p>${settings} Add these runtime text values.</p>
+    <p>${settings} Add these runtime text values. For a manual install, edit the variables in your private <code>wrangler.jsonc</code> instead.</p>
     <dl><dt>CF_ACCOUNT_ID</dt><dd>Account details on the Workers &amp; Pages overview</dd>
       <dt>CF_CLIENT_ID</dt><dd>Client ID from step 1</dd></dl>
     ${field("CF_ADMIN_ORIGIN", location.origin, "Copy Worker origin")}
@@ -126,7 +130,8 @@ function finishSetup(step) {
     <p>Save and deploy, then check settings here.</p>`
   const ownerStep = `<h2>3. Confirm the owner</h2>
     <p>Find your Cloudflare <strong>user ID</strong>. It differs from your account ID. This lookup alone grants no access.</p>
-    <p>${settings} Save your user ID as <code>CF_ADMIN_ID</code>, then deploy and return to OwnMX.</p>
+    <p>Save your user ID as <code>CF_ADMIN_ID</code>. For a button install, use ${worker} → your Worker → Settings → Variables and Secrets. For a manual install, edit your private <code>wrangler.jsonc</code>.</p>
+    <p>Deploy again, then return to OwnMX to sign in.</p>
     <a class="primary" href="/api/cloudflare/identify">Find my user ID</a>`
   main.innerHTML = `<section class="panel login install">
     <div class="brand"><img src="/mark.svg" width="30" height="30" alt="">OwnMX</div>

@@ -14,6 +14,7 @@ import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { parseEnv } from "node:util"
+import { canIdentifyOwner, config as ownerConfig } from "../src/cloudflare-auth.ts"
 
 const entry = fileURLToPath(new URL("../scripts/init.mjs", import.meta.url))
 const domain = "Mail.Example.org"
@@ -48,7 +49,9 @@ test("offline init creates a private pair with safe routes and no secret in outp
   assert.ok(result.stdout.includes("OWNMX_SESSION"))
   assert.match(vars.SESSION_SECRET, /^[a-f0-9]{64}$/)
   assert.ok(!(result.stdout + result.stderr + read(config)).includes(vars.SESSION_SECRET))
-  assert.match(result.stdout, /wrangler secret put SESSION_SECRET/)
+  assert.match(result.stdout, /wrangler secret put SESSION_SECRET --config wrangler\.jsonc/)
+  assert.match(result.stdout, /wrangler d1 migrations apply DB --remote --config wrangler\.jsonc/)
+  assert.match(result.stdout, /wrangler deploy --config wrangler\.jsonc/)
   assert.doesNotMatch(result.stdout, /--secrets-file/)
   const settings = JSON.parse(read(config))
   assert.equal(settings.name, "my-worker")
@@ -62,7 +65,7 @@ test("offline init creates a private pair with safe routes and no secret in outp
   assert.deepEqual(settings.vars, {
     DOMAINS: domain.toLowerCase(),
     CF_ACCOUNT_ID: "replace-with-cloudflare-account-id",
-    CF_ADMIN_ID: "replace-with-cloudflare-user-id",
+    CF_ADMIN_ID: "",
     CF_CLIENT_ID: "replace-with-cloudflare-client-id",
     CF_ADMIN_ORIGIN: origin,
     MCP_ORIGIN: origin,
@@ -80,6 +83,30 @@ test("headless runs omit assets and provision fresh encryption keys", (t) => {
     return parseEnv(read(envFile)).SESSION_SECRET
   })
   assert.notEqual(results[0], results[1])
+})
+
+test("both installation modes allow only ID lookup until the owner is configured", (t) => {
+  for (const args of [
+    ["--discover", id, origin],
+    [...valid, "--headless"],
+  ]) {
+    const { run, read } = setup(t)
+    const result = run(args)
+    assert.equal(result.status, 0)
+    assert.ok(result.stdout.includes(origin + "/api/cloudflare/identify"))
+    const env = {
+      ...JSON.parse(read(config)).vars,
+      ...parseEnv(read(envFile)),
+      CF_ACCOUNT_ID: "a".repeat(32),
+      CF_CLIENT_ID: "example-client",
+    }
+    const url = new URL(origin)
+    assert.ok(canIdentifyOwner(url, env))
+    assert.equal(ownerConfig(url, env), null)
+    env.CF_ADMIN_ID = "b".repeat(32)
+    assert.equal(canIdentifyOwner(url, env), false)
+    assert.equal(ownerConfig(url, env).owner, env.CF_ADMIN_ID)
+  }
 })
 
 test("invalid inputs never write files or echo supplied credentials", (t) => {

@@ -29,23 +29,24 @@ Press Ctrl+C to stop the demo and discard the sample database. To explore a doma
 
 Stay in the `ownmx` directory. Sign in to Wrangler 4 with a Cloudflare account that has at least one visible domain. For an installation without the dashboard, follow the [headless guide](headless.md).
 
-1. Create a new database with `wrangler d1 create ownmx`. Copy its UUID and pick an unused Worker name.
+1. Create a new database with `wrangler d1 create ownmx`. If prompted to update the public `wrangler.toml` template, decline. Copy the database UUID and pick an unused Worker name.
 2. Replace the sample UUID and Worker URL below. Use your exact HTTPS address without a trailing slash.
 
    ```sh
    node scripts/init.mjs --discover 11111111-aaaa-4bbb-8ccc-111111111111 https://ownmx.example.workers.dev
    ```
 
-3. [Register a private Cloudflare OAuth client](cloudflare.md) using the callback printed by the script. Include the optional setup permissions for automatic activation. Fill in `CF_ACCOUNT_ID`, `CF_ADMIN_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Keep that file and `.env.ownmx` private.
+3. [Register a private Cloudflare OAuth client](cloudflare.md) using the callback printed by the script. Include the optional setup permissions for automatic activation. Set `CF_ACCOUNT_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Leave `CF_ADMIN_ID` empty unless you already know your Cloudflare user ID. Keep that file and `.env.ownmx` private.
 4. Deploy, then paste only the `SESSION_SECRET` value from `.env.ownmx` at the final prompt.
 
    ```sh
-   wrangler d1 migrations apply ownmx --remote
-   wrangler deploy
-   wrangler secret put SESSION_SECRET
+   wrangler d1 migrations apply DB --remote --config wrangler.jsonc
+   wrangler deploy --config wrangler.jsonc
+   wrangler secret put SESSION_SECRET --config wrangler.jsonc
    ```
 
-5. Open the Worker URL and choose **Sign in with Cloudflare**. You can review domains before connecting any of them.
+5. Open the Worker URL. If you left `CF_ADMIN_ID` empty, choose **Find my user ID** and sign in as the owner. Copy your user ID into `CF_ADMIN_ID` in your private `wrangler.jsonc`, then run `wrangler deploy --config wrangler.jsonc` again. The lookup alone grants no admin access.
+6. Return to the Worker URL and choose **Sign in with Cloudflare**. You can review domains before connecting any of them.
 
 ## Connect one address
 

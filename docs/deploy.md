@@ -4,7 +4,7 @@
 
 Use the button for a **new installation**. It sets up one Worker, the dashboard and a D1 database. You’ll register a private sign-in client once you know the Worker URL. Deploying leaves DNS, mail routes and existing inboxes alone.
 
-Already running OwnMX? Follow the [upgrade checklist](cloudflare.md#upgrade-an-existing-installation) to keep your database and credentials. For deployment without a connected Git repository, use the [manual quickstart](quickstart.md#deploy-on-cloudflare).
+Already running OwnMX? Follow [Backups, upgrades and recovery](recovery.md) to update your existing copy and keep its database and credentials. For deployment without a connected Git repository, use the [manual quickstart](quickstart.md#deploy-on-cloudflare).
 
 ## 1. Create your copy
 
@@ -21,9 +21,17 @@ If the warning persists, the [manual steps](quickstart.md#deploy-on-cloudflare) 
 
 ## 2. Set up owner sign-in
 
-Open **Finish setup** on the new Worker and keep that tab open.
+Open **Finish setup** on the new Worker and keep that tab open. Before saving your private OAuth client, choose what you want to do. In **Search scopes**, register the permissions in your row and all rows above it.
 
-1. Copy the callback URL. In [OAuth clients](https://dash.cloudflare.com/?to=/:account/oauth-clients), choose **Create client**. Keep it private, use **Authorization Code**, response type **Code** and token authentication **None (PKCE)**. Paste the callback URL and press Return to add it. Select the [five read permissions](cloudflare.md). Additional write permissions are optional.
+| Task                               | Permissions to register                                                                                    |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Review domains                     | **Read** for User Details, Zone, Zone Settings, Email Routing Addresses and Email Routing Rules            |
+| Connect an exact route             | Add **Write** for Email Routing Rules as optional                                                          |
+| Activate email on an unused domain | Also register **Read and Write** for DNS and Email Sending, plus **Write** for Zone Settings, all optional |
+
+Ordinary sign-in requests the five read permissions. OwnMX asks for [optional access](cloudflare.md) separately when you choose to manage routes or set up email. You can add those permissions to the same client later.
+
+1. Copy the callback URL. In [OAuth clients](https://dash.cloudflare.com/?to=/:account/oauth-clients), choose **Create client**. Keep it private, use **Authorization Code**, response type **Code** and token authentication **None (PKCE)**. Paste the callback URL and press Return to add it. Select the scopes above and save the client.
 2. In [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages), open the new Worker. Go to **Settings → Variables and Secrets**. Add the following text values at runtime. Build variables do not work here.
 
    | Name              | Where to find it                                         |

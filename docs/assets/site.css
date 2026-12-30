@@ -607,7 +607,7 @@ footer a {
   header a {
     font-size: 14px;
   }
-  header a[href$="#questions"] {
+  header a[href$="#walkthroughs"] {
     display: none;
   }
   .brand {
@@ -641,5 +641,128 @@ footer a {
   }
   header nav {
     gap: 10px;
+  }
+}
+
+.playground {
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+#route-samples,
+.route-options,
+.route-options label,
+.route-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#route-samples {
+  flex-wrap: wrap;
+  max-width: 25rem;
+  margin: 20px 0 12px;
+}
+.playground button {
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 550;
+  font-size: 14px;
+  border: 1px solid #ccd6e5;
+  border-radius: 7px;
+  min-height: 40px;
+  padding: 7px 13px;
+  cursor: pointer;
+}
+.playground button:hover {
+  background: var(--wash);
+}
+.playground [aria-pressed="true"] {
+  color: #0d50bc;
+  background: #eff6ff;
+  border-color: currentColor;
+}
+.route-box {
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 34px #1833630a;
+  min-width: 0;
+}
+.route-box label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.route-input {
+  margin: 8px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #a9b9d0;
+  font-size: 16px;
+  color: var(--copy);
+}
+.route-input:focus-within {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#route-name {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+  outline: 0;
+}
+.route-options {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+#catchall {
+  accent-color: var(--blue);
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.route-options label {
+  cursor: pointer;
+  min-height: 40px;
+}
+#route-reset {
+  border: 0;
+  color: var(--blue);
+}
+#route-result {
+  padding: 16px 18px;
+  background: #eef8f6;
+  color: #105c4c;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+#route-result[data-outcome="stop"] {
+  background: #fff6e9;
+  color: #86440c;
+}
+#route-result p {
+  font-size: 15px;
+  line-height: 1.5;
+  color: inherit;
+  min-height: 3em;
+  margin: 4px 0 0;
+}
+.route-box small {
+  display: block;
+  margin-top: 14px;
+  color: var(--copy);
+}
+@media (max-width: 560px) {
+  #route-domain {
+    font-size: 13px;
+  }
+  .route-input {
+    padding: 10px 8px;
+    gap: 2px;
+  }
+  #route-samples button {
+    padding-inline: 10px;
   }
 }

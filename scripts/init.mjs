@@ -33,7 +33,8 @@ function config([domain, id, origin, flag, ...extra]) {
     vars: {
       DOMAINS: domain === "--discover" ? "" : domain.toLowerCase(),
       CF_ACCOUNT_ID: template.vars.CF_ACCOUNT_ID,
-      CF_ADMIN_ID: template.vars.CF_ADMIN_ID,
+      // Empty enables only the ID lookup. A placeholder would disable even that.
+      CF_ADMIN_ID: "",
       CF_CLIENT_ID: template.vars.CF_CLIENT_ID,
       CF_ADMIN_ORIGIN: origin,
       MCP_ORIGIN: origin,
@@ -78,17 +79,22 @@ else if (import.meta.main) {
         "Created wrangler.jsonc and .env.ownmx locally. Keep both private.",
         "Follow docs/cloudflare.md to create a private Cloudflare OAuth client.",
         "Register the callback " + settings.vars.CF_ADMIN_ORIGIN + "/api/cloudflare/callback",
-        "Replace CF_ACCOUNT_ID, CF_ADMIN_ID and CF_CLIENT_ID in wrangler.jsonc before deployment.",
-        "1. wrangler d1 migrations apply ownmx --remote",
-        "2. wrangler deploy",
-        "3. wrangler secret put SESSION_SECRET",
+        "Set CF_ACCOUNT_ID and CF_CLIENT_ID in wrangler.jsonc. Set CF_ADMIN_ID if you know your user ID.",
+        "1. wrangler d1 migrations apply DB --remote --config wrangler.jsonc",
+        "2. wrangler deploy --config wrangler.jsonc",
+        "3. wrangler secret put SESSION_SECRET --config wrangler.jsonc",
         "   Enter only the SESSION_SECRET value from .env.ownmx at the prompt. Never upload the whole file.",
+        "4. If CF_ADMIN_ID is blank, sign in as the owner at " +
+          settings.vars.CF_ADMIN_ORIGIN +
+          "/api/cloudflare/identify",
+        "   Save your user ID as CF_ADMIN_ID in wrangler.jsonc. Access stays locked until you redeploy.",
+        "   wrangler deploy --config wrangler.jsonc",
         ...(!settings.vars.DOMAINS
-          ? ["4. Sign in at " + settings.vars.CF_ADMIN_ORIGIN + "/#domains and choose a domain."]
+          ? ["5. Sign in at " + settings.vars.CF_ADMIN_ORIGIN + "/#domains and choose a domain."]
           : [
-              "4. Open " + settings.vars.CF_ADMIN_ORIGIN + "/api/cli and sign in with Cloudflare.",
+              "5. Open " + settings.vars.CF_ADMIN_ORIGIN + "/api/cli and sign in with Cloudflare.",
               "   Set OWNMX_SESSION in your shell to the short-lived CLI credential.",
-              "5. OWNMX_ORIGIN=" +
+              "6. OWNMX_ORIGIN=" +
                 settings.vars.CF_ADMIN_ORIGIN +
                 " node scripts/doctor.mjs " +
                 settings.vars.DOMAINS,

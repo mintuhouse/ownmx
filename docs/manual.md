@@ -8,7 +8,7 @@ Use a current authenticated Wrangler 4 CLI with the target Cloudflare account. U
 
 ### New installation
 
-Start with an account that has at least one Cloudflare zone. Create a D1 database, then replace the sample UUID and Worker hostname below. The portal discovers available zones through Cloudflare OAuth. You can choose your first domain after signing in.
+Start with an account that has at least one Cloudflare zone. Create a D1 database, then replace the sample UUID and Worker hostname below. If Wrangler offers to edit the public `wrangler.toml` template, decline. The portal discovers available zones through Cloudflare OAuth. You can choose your first domain after signing in.
 
 ```sh
 wrangler d1 create ownmx
@@ -17,27 +17,29 @@ node scripts/init.mjs --discover 11111111-aaaa-4bbb-8ccc-111111111111 https://ow
 
 For an [API-only deployment](headless.md), replace `--discover` with an exact domain name and append `--headless`.
 
-The script creates private `wrangler.jsonc` and `.env.ownmx` files and refuses to overwrite them. [Register the Cloudflare OAuth client](cloudflare.md) and fill in `CF_ACCOUNT_ID`, `CF_ADMIN_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Confirm that `CF_ADMIN_ORIGIN` and the OAuth callback use the intended Worker hostname.
+The script creates private `wrangler.jsonc` and `.env.ownmx` files and refuses to overwrite them. [Register the Cloudflare OAuth client](cloudflare.md) and fill in `CF_ACCOUNT_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Set `CF_ADMIN_ID` if you know your Cloudflare user ID or leave it empty for the lookup below. Confirm that `CF_ADMIN_ORIGIN` and the OAuth callback use the intended Worker hostname.
 
 The generated `SESSION_SECRET` protects sessions and webhook credentials. Keep it private. It cannot sign you in. From a clean shell with no preset `SESSION_SECRET`, upload just that value to the Worker.
 
 ```sh
-wrangler d1 migrations apply ownmx --remote
-wrangler deploy
-node --env-file=.env.ownmx -e 'process.stdout.write(process.env.SESSION_SECRET)' | wrangler secret put SESSION_SECRET
+wrangler d1 migrations apply DB --remote --config wrangler.jsonc
+wrangler deploy --config wrangler.jsonc
+node --env-file=.env.ownmx -e 'process.stdout.write(process.env.SESSION_SECRET)' | wrangler secret put SESSION_SECRET --config wrangler.jsonc
 ```
 
-Open the Worker and choose **Sign in with Cloudflare → Domains → Review DNS**. For an unused Cloudflare zone, [activate email](cloudflare.md#activate-email-on-an-unused-domain) to set up routing, DNS and transactional sending together. **Connect domain** adds the domain locally and leaves mail settings unchanged. Existing MCP grants can see every managed alias. Choose **Setup → View records and migration plan** to review the [migration plan](migration.md) before switching any records.
+If `CF_ADMIN_ID` is empty, open `/api/cloudflare/identify` on your Worker in a browser. This also works without the dashboard. Sign in as the intended owner. The lookup shows your user ID and leaves admin access locked. For manual installs, save that value as `CF_ADMIN_ID` in your private `wrangler.jsonc`, then run `wrangler deploy --config wrangler.jsonc` again.
+
+With the dashboard, open the Worker and choose **Sign in with Cloudflare → Domains → Review DNS**. For an unused Cloudflare zone, [activate email](cloudflare.md#activate-email-on-an-unused-domain) to set up routing, DNS and transactional sending together. **Connect domain** adds the domain locally and leaves mail settings unchanged. Existing MCP grants can see every managed alias. Choose **Setup → View records and migration plan** to review the [migration plan](migration.md) before switching any records.
 
 For an API-only installation, go directly to `/api/cli` for a [short-lived CLI session](headless.md#admin-client). Run `node scripts/doctor.mjs mail.example.com` for a checklist, then [create your first alias](#receive).
 
 ### Manual installation or upgrade
 
-**Existing installation?** Follow the [upgrade checklist](cloudflare.md#upgrade-an-existing-installation) before applying migrations. You can keep your Worker URL, D1 database and mail routes. Review existing MCP grants first because reconnecting webhooks requires fresh authorization.
+**Existing installation?** Follow [Backups, upgrades and recovery](recovery.md) before applying migrations. You can keep your Worker URL, D1 database and mail routes.
 
-For a new installation without the setup script, create a D1 database and copy `wrangler.example.jsonc` to `wrangler.jsonc`. Set the Worker name and supply the database name and UUID on the `DB` binding. Configure the [Cloudflare sign-in variables](cloudflare.md), optional `DOMAINS` (comma-separated exact DNS names) and, for SES, `AWS_REGION`. Keep secrets out of this file.
+For a new installation without the setup script, create a D1 database and copy `wrangler.example.jsonc` to `wrangler.jsonc`. Set the Worker name and supply the database name and UUID on the `DB` binding. Replace the `CF_ADMIN_ID` placeholder with your user ID or an empty string for lookup. Configure the remaining [Cloudflare sign-in variables](cloudflare.md), optional `DOMAINS` (comma-separated exact DNS names) and, for SES, `AWS_REGION`. Keep secrets out of this file.
 
-Run `wrangler d1 migrations apply ownmx --remote` using your actual database name, then `wrangler deploy`. For the first deployment, set a fresh Worker secret with `openssl rand -hex 32 | wrangler secret put SESSION_SECRET`. Preserve the existing key on routine deployments.
+Run `wrangler d1 migrations apply DB --remote --config wrangler.jsonc`, then `wrangler deploy --config wrangler.jsonc`. For the first deployment, generate a secret with `openssl rand -hex 32`, save it privately and paste it at the `wrangler secret put SESSION_SECRET --config wrangler.jsonc` prompt. Complete the owner lookup above if needed. Preserve the existing key on routine deployments.
 
 For [API-only operation](headless.md), omit the static assets binding. To connect [ChatGPT](chatgpt.md), set `MCP_ORIGIN` to the same exact HTTPS origin as `CF_ADMIN_ORIGIN`, without a trailing slash. Omit `MCP_ORIGIN` to disable the connector. Keep the scheduled trigger for event retention and retries.
 
@@ -89,7 +91,7 @@ Configure the domain or sending subdomain at the provider. Publish the requested
 - **Cloudflare** supports [transactional sending only](https://developers.cloudflare.com/email-service/reference/faq/). The [Free plan restricts recipients](https://developers.cloudflare.com/email-service/platform/limits/) to verified destinations. Enable Email Sending and use Workers Paid for arbitrary recipients. A [Cloudflare SMTP token](https://developers.cloudflare.com/email-service/api/send-emails/smtp/) can send from any onboarded domain in that account. Keep it with a trusted owner. Do not distribute it as an alias password.
 - **SES** is the suggested route for general correspondence. Verify the sending identity in your region and [leave the SES sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html) for unrestricted recipients. Create [dedicated SMTP credentials](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html). For delegated direct access, allow only `ses:SendRawEmail` on the appropriate identity with a `ses:FromAddress` condition matching that alias. Remove any broader grants. See [SES policy examples](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html).
 - **Native Cloudflare delivery** can use a [send_email binding](https://developers.cloudflare.com/email-service/configuration/send-bindings/) named `EMAIL`. See `wrangler.example.jsonc` for sender and recipient restrictions. This takes precedence over the REST token and needs no Cloudflare API secret. Each envelope recipient gets a separate raw message. A rejected send never falls back to the account token.
-- **Worker delivery** uses [Cloudflare raw MIME](https://developers.cloudflare.com/api/email-sending/methods/send-raw/) or [SES v2 SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html) with separate API credentials. For SES, limit `ses:SendEmail` to the verified identities. Use `wrangler secret put NAME` for each required Worker secret. Direct SMTP alone does not need these Worker secrets. Do not paste API keys into the portal. The credentials indicator checks presence and format only.
+- **Worker delivery** uses [Cloudflare raw MIME](https://developers.cloudflare.com/api/email-sending/methods/send-raw/) or [SES v2 SendEmail](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html) with separate API credentials. For SES, limit `ses:SendEmail` to the verified identities. For manual installs use `wrangler secret put NAME --config wrangler.jsonc` for each required Worker secret. For button installs use **Settings → Variables and Secrets** on the Worker. Direct SMTP alone does not need these Worker secrets. Do not paste API keys into the portal. The credentials indicator checks presence and format only.
 
 **Control sending for each alias** in **Sending → Edit permissions**. The portal leaves both Worker channels off on new aliases. Revoking SMTP clears the app password. Pausing blocks forwarding and both Worker channels. Direct provider credentials, including those saved in Gmail, must be revoked separately at the provider. See [API defaults and examples](headless.md#choose-how-an-alias-can-send).
 

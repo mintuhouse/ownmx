@@ -6,6 +6,7 @@ export default defineConfig({
     overrides: [{ files: ["*.jsonc"], options: { trailingComma: "none" } }],
     ignorePatterns: [
       "public/vendor/**",
+      "docs/assets/matcher.js",
       "wrangler.jsonc",
       ".wrangler/**",
       "dist/**",
@@ -17,6 +18,7 @@ export default defineConfig({
   lint: {
     ignorePatterns: [
       "public/vendor/**",
+      "docs/assets/matcher.js",
       "wrangler.jsonc",
       ".wrangler/**",
       "dist/**",

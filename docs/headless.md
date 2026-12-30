@@ -1,5 +1,18 @@
 # Run OwnMX without a dashboard
 
+## Trace a delivery offline
+
+From a checkout with Node 24.12+ or 26, try the same addresses as the [browser playground](https://mintuhouse.github.io/ownmx/#playground). You can skip installation and sign-in.
+
+```sh
+node examples/try-routing.mjs shop-launch shop-old order-1042 mystery
+node examples/try-routing.mjs --no-catchall mystery
+```
+
+The [example](https://github.com/mintuhouse/ownmx/blob/main/examples/try-routing.mjs) calls the Worker’s email handler with fictional addresses, an in-memory database and a simulated mail transport. A paused exact alias blocks fallback. An unmatched address reaches the catch-all only when it’s enabled. For live mail, the provider must first deliver that recipient to the Worker.
+
+## Set up a Worker
+
 For a new installation, choose an initial domain and pass `--headless` to the [deployment helper](manual.md#deploy-on-cloudflare). Replace the example domain, D1 UUID and Worker origin with your own.
 
 ```sh

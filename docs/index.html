@@ -11,7 +11,7 @@
     <link rel="canonical" href="https://mintuhouse.github.io/ownmx/" />
     <link rel="icon" href="assets/mark.svg" />
     <link rel="stylesheet" href="assets/fonts.css" />
-    <link rel="stylesheet" href="assets/site.css?v=3" />
+    <link rel="stylesheet" href="assets/site.css?v=4" />
     <meta property="og:title" content="OwnMX — Your domain. Your inbox." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://mintuhouse.github.io/ownmx/" />
@@ -21,6 +21,7 @@
     />
     <meta property="og:image" content="https://mintuhouse.github.io/ownmx/assets/setup.jpg?v=3" />
     <script defer src="assets/site.js?v=3"></script>
+    <script type="module" src="assets/playground.js"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -30,7 +31,7 @@
           ><img src="assets/mark.svg" alt="" width="30" height="30" />OwnMX</a
         >
         <a href="#walkthroughs">Demos</a>
-        <a href="#questions">FAQ</a>
+        <a href="#playground">Try it</a>
         <a href="quickstart.html">Docs</a>
         <a class="repo" href="https://github.com/mintuhouse/ownmx"
           >GitHub <span aria-hidden="true">↗</span></a
@@ -104,6 +105,47 @@
             <h2>Run it headless</h2>
             <p>Manage aliases from the CLI or your own app. Follow delivery events over the API.</p>
           </a>
+        </div>
+      </section>
+      <section id="playground" class="wrap split playground" aria-labelledby="play-title">
+        <div class="intro">
+          <h2 id="play-title">Where will it go?</h2>
+          <p>
+            Try a sample address or type your own. A paused alias like <code>shop-old</code> still
+            takes priority over a wildcard.
+          </p>
+          <div id="route-samples" aria-label="Sample addresses" role="group"></div>
+          <a href="headless.html#trace-a-delivery-offline">Run this example in Node.js →</a>
+        </div>
+        <div class="route-box">
+          <p id="route-fallback">
+            For example, <code>shop-launch</code> matches <code>shop-*</code> and forwards to the
+            shop inbox. Enable JavaScript to try more addresses.
+          </p>
+          <div id="route-interactive" hidden>
+            <label for="route-name">Send to</label>
+            <div class="route-input">
+              <input
+                id="route-name"
+                type="text"
+                value="shop-launch"
+                autocomplete="off"
+                autocapitalize="none"
+                spellcheck="false"
+                aria-describedby="route-domain"
+              />
+              <span id="route-domain">@northpine.example</span>
+            </div>
+            <div class="route-options">
+              <label><input id="catchall" type="checkbox" checked /> Catch-all</label>
+              <button id="route-reset" type="button">Reset</button>
+            </div>
+            <div id="route-result" role="status" aria-atomic="true">
+              <b id="route-decision"></b>
+              <p id="route-reason"></p>
+            </div>
+            <small>Runs in your browser. Nothing is sent or saved.</small>
+          </div>
         </div>
       </section>
       <section id="walkthroughs" class="wrap tours">

@@ -17,6 +17,8 @@ The first three modes discard changes on exit. Use fictional addresses such as `
 
 ## Browser assets
 
+- `node scripts/build-matcher.mjs` rebuilds the playground’s `docs/assets/matcher.js` after changes to `src/pattern.ts` or `src/address.ts`. The public demo and offline CLI share fictional routes in `docs/assets/sample.js`. The parity test compares the browser result with the source matcher.
+
 The dashboard and public docs serve their own fonts and scripts. Keep these assets local and include the upstream licenses.
 
 - `npm run build:ui` uses Vite+ to rebuild `public/vendor/ai-ui.js` from `scripts/ai-ui.js` after a locked install. The two stream helpers from Vercel AI SDK 7.1.20 are the only public exports. Tests and deployments use the checked-in bundle. Keep transports, telemetry and model providers out of it.
