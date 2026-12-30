@@ -10,6 +10,7 @@ import {
   describe,
   eventCounts,
   eventAdvice,
+  processorReview,
   ruleOutcome,
   routeCheck,
   routeSummary,
@@ -18,6 +19,34 @@ import {
 } from "../public/flow.js"
 
 const alias = { address: "test@example.org", enabled: true }
+
+test("processor changes warn only about forwarding and stop on stale or protected settings", () => {
+  const route = { match: "catchall", pattern: "*", target: alias.address, enabled: true }
+  const data = { address: "dmarc-reports@example.org", enabled: true }
+  const preview = { ...data, automatic: false, reports: 2, withoutProcessor: route }
+  const off = { ...data, enabled: false }
+  const review = processorReview(data, preview)
+  assert.match(review.outcome, /Catch-all.*test@example.org/)
+  assert.match(review.warning, /Late reports/)
+  assert.match(processorReview(off, { ...preview, enabled: false }).warning, /stops ordinary mail/)
+  for (const change of [
+    { enabled: false },
+    { blocked: "loop" },
+    { match: "none", enabled: false },
+  ]) {
+    const safe = processorReview(data, { ...preview, withoutProcessor: { ...route, ...change } })
+    assert.equal(safe.warning, "")
+    assert.match(safe.outcome, /reject/)
+  }
+  for (const change of [
+    { address: alias.address },
+    { enabled: false },
+    { automatic: true },
+    { withoutProcessor: { match: "exact" } },
+  ])
+    assert.ok(processorReview(data, { ...preview, ...change }).stop)
+})
+
 function event(action, failed = 0, address = alias.address) {
   return {
     timestamp: "2026-12-25T00:00:00Z",

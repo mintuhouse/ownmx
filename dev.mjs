@@ -62,6 +62,25 @@ if (sample) {
   await env.DB.prepare(
     "INSERT INTO dmarc_collectors(domain,generation) VALUES ('northpine.example','sample')",
   ).run()
+  // Use real in-memory rows so disable, preview and re-enable agree.
+  const counts = [36, 42, 28, 49, 30, 27, 16, 23, 39, 32, 28, 18, 19, 25]
+  const today = Math.floor(Date.now() / 86400000) * 86400
+  const report = env.DB.prepare(
+    "INSERT INTO dmarc_reports(generation,fingerprint,received,report) VALUES('sample',?,?,?)",
+  )
+  await Promise.all(
+    counts.map((count, i) => {
+      const end = today - i * 86400
+      const rows = [
+        { ip: "192.0.2.1", count, disposition: "none", spf: true, dkim: true },
+        { ip: "2001:db8::1", count: 5, disposition: "none", spf: false, dkim: true },
+      ]
+      if (i % 3 === 0)
+        rows.push({ ip: "203.0.113.4", count: 2, disposition: "none", spf: false, dkim: false })
+      const summary = { reporter: "Sample receiver", policy: "none", begin: end - 86400, end, rows }
+      return report.bind(String(i), end, JSON.stringify(summary)).run()
+    }),
+  )
   const events = [
     ["hello", "forward", 2],
     ["billing", "submit", 1],
@@ -390,38 +409,6 @@ createServer(async (req, res) => {
         duplex: "half",
       })
       const response = await worker.fetch(request, env)
-      if (url.pathname === "/api/dmarc" && response.ok) {
-        const view = await response.json()
-        if (view.enabled && view.domain === "northpine.example" && !view.reports.length) {
-          const counts = sample ? [36, 42, 28, 49, 30, 27, 16, 23, 39, 32, 28, 18, 19, 25] : [36]
-          const today = Math.floor(Date.now() / 86400000) * 86400
-          view.reports = counts.map((count, i) => {
-            const end = today - i * 86400
-            const rows = [
-              { ip: "192.0.2.1", count, disposition: "none", spf: true, dkim: true },
-              { ip: "2001:db8::1", count: 5, disposition: "none", spf: false, dkim: true },
-            ]
-            if (i % 3 === 0)
-              rows.push({
-                ip: "203.0.113.4",
-                count: 2,
-                disposition: "none",
-                spf: false,
-                dkim: false,
-              })
-            return {
-              reporter: "Sample receiver",
-              policy: "none",
-              received: end,
-              begin: end - 86400,
-              end,
-              rows,
-            }
-          })
-        }
-        res.writeHead(response.status, Object.fromEntries(response.headers))
-        return res.end(JSON.stringify(view))
-      }
       res.writeHead(response.status, Object.fromEntries(response.headers))
       return res.end(Buffer.from(await response.arrayBuffer()))
     }

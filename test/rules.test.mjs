@@ -207,6 +207,75 @@ test("only authorized previews can check an exact alias or DMARC collector", asy
   })
 })
 
+test("DMARC previews show ordinary routing without changing the reservation or exposing reports", async (t) => {
+  const { env, add, resolve } = await setup(t)
+  const origin = "https://admin.example.org"
+  configureCloudflare(env, origin)
+  env.SESSION_SECRET = crypto.randomUUID()
+  const authorization = "Bearer " + (await issueCli(env, Infinity)).token
+  const url = origin + "/api/dmarc/preview?domain=example.org"
+  const address = "dmarc-reports@example.org"
+  const preview = async () => {
+    const response = await worker.fetch(new Request(url, { headers: { authorization } }), env)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  assert.equal((await worker.fetch(new Request(url), env)).status, 401)
+  await add(fallback)
+  assert.deepEqual(await preview(), {
+    address,
+    enabled: false,
+    automatic: false,
+    reports: 0,
+    withoutProcessor: { match: "catchall", pattern: "*", target: fallback.target, enabled: true },
+  })
+
+  await add({ ...wildcard, pattern: "dmarc-*" })
+  const withoutProcessor = { match: "wildcard", pattern: "dmarc-*", target, enabled: true }
+  await env.DB.prepare(
+    "INSERT INTO dmarc_collectors VALUES ('example.org','manual'), ('example.net','other')",
+  ).run()
+  // Disabling also erases expired summaries awaiting scheduled cleanup.
+  await env.DB.prepare(`INSERT INTO dmarc_reports(generation,fingerprint,received,report)
+    VALUES ('manual','one',unixepoch(),'{"reporter":"private"}'),
+           ('manual','old',1,'{}'), ('other','two',unixepoch(),'{}')`).run()
+  const changes = () => env.DB.prepare("SELECT total_changes() AS writes").first()
+  const initial = await changes()
+  assert.deepEqual(await preview(), {
+    address,
+    enabled: true,
+    automatic: false,
+    reports: 2,
+    withoutProcessor,
+  })
+  assert.deepEqual(await changes(), initial)
+  assert.equal((await resolve(address)).match, "dmarc")
+})
+
+test("DMARC previews distinguish exact conflicts and automatic collection", async (t) => {
+  const { api, env } = await setup(t)
+  const address = "dmarc-reports@example.org"
+  await env.DB.prepare("INSERT INTO aliases(address,destinations,enabled) VALUES (?, ?, 0)")
+    .bind(address, JSON.stringify(["private@example.com"]))
+    .run()
+  assert.deepEqual(await (await api("dmarc/preview?domain=example.org")).json(), {
+    address,
+    enabled: false,
+    automatic: false,
+    reports: 0,
+    withoutProcessor: { match: "exact", target: address, enabled: false },
+  })
+  await env.DB.prepare(`INSERT INTO mail_setups(domain,account_id,worker,zone_id,address,destination,operation,status,reports)
+    VALUES ('example.net','sample','ownmx','zone','test@example.net','private@example.com','auto','active',1)`).run()
+  assert.deepEqual(await (await api("dmarc/preview?domain=example.net")).json(), {
+    address: "dmarc-reports@example.net",
+    enabled: true,
+    automatic: true,
+    reports: 0,
+    withoutProcessor: { match: "none", target: null, enabled: false },
+  })
+})
+
 test("rule previews reject invalid, conflicting and out-of-scope drafts", async (t) => {
   const { api, add, list } = await setup(t)
   await add(wildcard)
@@ -357,6 +426,9 @@ test("duplicate patterns and catch-alls are refused, including disabled rules an
 test("rules API validates query, JSON and method boundaries", async (t) => {
   const { api } = await setup(t)
   const paths = [
+    "dmarc/preview",
+    "dmarc/preview?domain=outside.example",
+    "dmarc/preview?domain=example.org&domain=example.net",
     "rules",
     "rules?domain=unknown.dev",
     "rules?domain=example.org&domain=example.org",
@@ -378,6 +450,7 @@ test("rules API validates query, JSON and method boundaries", async (t) => {
   assert.equal((await api("rules", "POST")).status, 400)
   assert.equal((await api("rules", "PATCH", {})).status, 405)
   assert.equal((await api("resolve", "POST", {})).status, 405)
+  assert.equal((await api("dmarc/preview?domain=example.org", "PUT", {})).status, 405)
 })
 
 test("the 50-pattern limit is atomic and independent per domain", async (t) => {

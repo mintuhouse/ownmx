@@ -102,6 +102,7 @@ ownmx_admin() {
 node scripts/doctor.mjs example.com
 ownmx_admin state
 ownmx_admin dns example.com
+ownmx_admin preview-dmarc example.com
 ownmx_admin dmarc example.com
 ownmx_admin events name=mail.failed limit=10
 ownmx_admin grants
@@ -109,7 +110,7 @@ ownmx_admin grants
 
 A session lasts at most 15 minutes. Signing out of the browser leaves the CLI session active until it expires. It cannot refresh itself. For a new session, repeat browser approval and the hidden prompt. Run `unset OWNMX_SESSION` when finished. Keep the server-only `SESSION_SECRET` out of client commands, scripts and environment files used for CLI access.
 
-The read-only `dmarc` command returns the [collector status and recent reports](dmarc.md#headless-access). Its output can contain source IPs. Keep it private.
+Use `preview-dmarc` to check which rule would handle the report address without the processor. The read-only `dmarc` command returns the [collector status and recent reports](dmarc.md#headless-access). Its output can contain source IPs. Keep it private.
 
 The client returns one JSON object on stdout. A nonzero exit means the request failed. `state` includes forwarding addresses, so keep its output private. All write commands take one JSON object on stdin and make one request, with no automatic retries. This example creates a forwarding-only alias on a test domain you control. Verify the destination and [connect its incoming route](cloudflare.md#connect-the-first-address) separately.
 

@@ -87,7 +87,15 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
     if (!session) return error("Sign in with Cloudflare to list verified inboxes.", 403)
     return cloudflareInboxes(request, env, session.token, session.scopes)
   }
-  if (["/api/rules", "/api/rules/preview", "/api/routes", "/api/resolve"].includes(pathname))
+  if (
+    [
+      "/api/rules",
+      "/api/rules/preview",
+      "/api/routes",
+      "/api/resolve",
+      "/api/dmarc/preview",
+    ].includes(pathname)
+  )
     return rulesApi(request, env)
   if (pathname === "/api/dns") {
     if (method !== "GET") return error("Use GET.", 405)

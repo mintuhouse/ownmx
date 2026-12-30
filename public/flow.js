@@ -342,6 +342,21 @@ export function ruleOutcome({ match, pattern, target, enabled, blocked }) {
   return label + " · " + target + " · " + result
 }
 
+export function processorReview(data, preview) {
+  if (data.address !== preview.address || data.enabled !== preview.enabled)
+    return { stop: "Report collection changed. Refresh before continuing." }
+  if (preview.automatic)
+    return { stop: "Automatic email setup manages this processor. Review the domain in Setup." }
+  const route = preview.withoutProcessor
+  if (route.match === "exact")
+    return { stop: "An alias already uses this address. Keep the existing route in place." }
+  const forwards = route.enabled && !route.blocked
+  const warning = data.enabled
+    ? "Late reports reaching OwnMX could be forwarded to this alias’s inboxes."
+    : "Enabling the processor stops ordinary mail to this address from reaching the alias’s inboxes."
+  return { outcome: ruleOutcome(route), warning: forwards ? warning : "" }
+}
+
 export function ruleUsageLabel(alias) {
   const usage = alias?.ruleUsage
   if (!usage?.count) return ""

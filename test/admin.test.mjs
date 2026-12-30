@@ -10,6 +10,10 @@ import { adminTarget } from "../scripts/admin.mjs"
 test("headless preview and DMARC reads use a single encoded argument and never delete", () => {
   const address = "box+tags@example.org"
   assert.deepEqual(adminTarget("preview-rule", []), { method: "POST", path: "rules/preview" })
+  assert.deepEqual(adminTarget("preview-dmarc", ["example.org"]), {
+    method: "GET",
+    path: "dmarc/preview?domain=example.org",
+  })
   assert.equal(adminTarget("preview-rule", [address]), null)
   assert.deepEqual(adminTarget("preview-delete", [address]), {
     method: "GET",
@@ -25,7 +29,7 @@ test("headless preview and DMARC reads use a single encoded argument and never d
       path: command + "?domain=example.org",
     })
   }
-  for (const command of ["preview-delete", "dmarc", "resolve", "rules", "dns"]) {
+  for (const command of ["preview-delete", "preview-dmarc", "dmarc", "resolve", "rules", "dns"]) {
     assert.equal(adminTarget(command, []), null)
     assert.equal(adminTarget(command, [""]), null)
     assert.equal(adminTarget(command, [address, "extra"]), null)

@@ -24,7 +24,7 @@ Open **DMARC** after sending your first messages. Participating receivers usuall
 
 ### Already connected or using manual setup
 
-1. In **DMARC**, select a managed domain. Check that `dmarc-reports@example.org` is unused, including any patterns that deliver to an existing mailbox. Choose **Enable processor**. This reserves the exact address locally ahead of wildcard rules. An existing exact alias blocks reservation.
+1. In **DMARC**, select a managed domain and choose **Enable processor**. Review how OwnMX handles `dmarc-reports@example.org` today. If a wildcard or catch-all forwards it, confirm that nobody needs ordinary mail at that address. Enabling reserves it for reports. An existing exact alias blocks reservation.
 2. Create an exact Cloudflare Email Routing rule for that address with the OwnMX Worker as the action. Leave existing routes intact. The receiving MX must be Cloudflare. Another inbound adapter requires its own trusted authentication checks.
 3. Request feedback by adding `rua=mailto:dmarc-reports@example.org` to the single existing DMARC TXT record. Substitute your own domain. Append the address with a comma if rua already exists. Preserve all other tags and destinations. If another administrator manages the policy, ask them to add the address. Editing a record from automatic setup prevents automatic disconnect until you reconcile ownership. Do not overwrite an existing or inherited policy. A new domain with no policy can begin with monitoring (`p=none`).
 4. After sending mail, check **DMARC**. Participating receivers typically send daily summaries. A missing report does not prove a failure. Expand a report to see counts by source IP, aligned SPF and DKIM results, and the action the receiver took. DMARC passes when either mechanism aligns and passes. Disposition can differ from the requested policy. Investigate unexpected senders before changing enforcement.
@@ -39,8 +39,10 @@ The parser accepts a bounded subset of current and legacy XML with one attachmen
 
 D1 holds the reporter label, policy domain and action, reporting period, receipt time, source IPs, counts, alignment and disposition, and a hashed duplicate key. Reports expire from the dashboard after 30 days and are purged on the next scheduled run. Raw messages, XML and attachments are discarded. Source data stays out of webhooks and MCP. Protect database backups separately.
 
-To stop a manually configured processor, remove only your added rua destination and dedicated routing rule, then choose **Disable processor**. Disabling deletes the stored reports for this domain immediately. Disable before disconnecting the domain.
+To stop a manually configured processor, remove only your added rua destination and dedicated routing rule, then choose **Disable processor**. Review the report count and the match that would take over. If a Cloudflare catch-all still delivers mail to OwnMX, a local rule could forward late reports to an inbox. Cancel if that would expose reports to the wrong people. **Delete and disable** immediately erases all stored reports for the domain, including expired summaries awaiting cleanup.
 
 ## Headless access
+
+Run `node scripts/admin.mjs preview-dmarc example.org` with an [admin session](headless.md#admin-client) before changing collection. This read-only check uses `GET /api/dmarc/preview?domain=example.org`. It returns the report address, whether the processor is enabled, its stored report count and the local routing result in `withoutProcessor`. If `automatic` is true, manage collection through **Setup**. The check assumes mail reaches the Worker and omits report contents and forwarding inboxes.
 
 The owner session and administrative CLI grant support `GET /api/dmarc?domain=example.org` and `PUT /api/dmarc` with JSON `{"domain":"example.org","enabled":true}`. Set enabled to false to disable and erase. Both return the collection state, suggested setup values and recent summaries. Keep these responses private.

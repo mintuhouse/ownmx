@@ -24,6 +24,22 @@ export async function collector(env: Env, address: string) {
   return id ? { domain, id } : undefined
 }
 
+export async function collectorImpact(env: Env, domain: string) {
+  // Disabling cascades to every stored summary, including any awaiting expiry.
+  const row = await env.DB.prepare(`SELECT
+    EXISTS(SELECT 1 FROM mail_setups WHERE domain=c.domain AND reports=1) AS automatic,
+    (SELECT count(*) FROM dmarc_reports WHERE generation=c.generation) AS reports
+    FROM dmarc_collectors c WHERE c.domain=?`)
+    .bind(domain)
+    .first<{ automatic: number; reports: number }>()
+  return {
+    address: prefix + domain,
+    enabled: !!row,
+    automatic: !!row?.automatic,
+    reports: row?.reports ?? 0,
+  }
+}
+
 export async function ingest(
   env: Env,
   target: { domain: string; id: string },

@@ -2,7 +2,7 @@ import { domains, lookup, managed, readDestinations, type Alias, type Env } from
 import { error, json, readJson } from "./http.ts"
 import { isObject } from "./json.ts"
 import { compilePattern } from "./pattern.ts"
-import { collector } from "./dmarc.ts"
+import { collector, collectorImpact } from "./dmarc.ts"
 
 type Kind = "wildcard" | "regex" | "catchall"
 interface Rule {
@@ -198,16 +198,22 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
     if (deleting) return deletionPreview(env, address.toLowerCase())
     return json(await previewRecipient(env, address))
   }
-  const exporting = pathname === "/api/routes"
   const preview = pathname === "/api/rules/preview"
-  if (!exporting && !preview && pathname !== "/api/rules") return error("Not found.", 404)
+  const readOnly = pathname === "/api/routes" || pathname === "/api/dmarc/preview"
+  if (!readOnly && !preview && pathname !== "/api/rules") return error("Not found.", 404)
   if (preview && method !== "POST") return error("Use POST.", 405)
-  if (exporting && method !== "GET") return error("Use GET.", 405)
+  if (readOnly && method !== "GET") return error("Use GET.", 405)
   if (method === "GET") {
     const domain = searchParams.get("domain")?.toLowerCase()
     if (searchParams.size !== 1 || !domain || !domains(env).includes(domain))
       return error("Select one managed domain.")
-    if (exporting) return exportRoutes(env, domain)
+    if (pathname === "/api/routes") return exportRoutes(env, domain)
+    if (pathname === "/api/dmarc/preview") {
+      const impact = await collectorImpact(env, domain)
+      if (!managed(env, impact.address)) return error("The report address is too long.")
+      const withoutProcessor = summary(env, await resolveRecipient(env, impact.address))
+      return json({ ...impact, withoutProcessor })
+    }
     const rules = await list(env, domain)
     return json({
       rules: rules.map(({ id, kind, pattern, target, priority, enabled }) => ({
