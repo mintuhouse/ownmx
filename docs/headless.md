@@ -267,6 +267,24 @@ The journal contains alias addresses, actions, timestamps, IDs and counts. It ex
 4. After a successful forward, check the inbox and spam folder separately. For outgoing mail, use a verified recipient and check SPF, DKIM and DMARC in the received headers. Check provider logs before retrying an uncertain submission.
 5. If removing an address, first plan how incoming mail should be handled. Deleting an OwnMX rule leaves any Cloudflare address rule intact. Remove direct SMTP identities from mail clients and revoke the corresponding credentials at the provider when retiring them.
 
+## Count mail failures
+
+Try the [Node.js example](https://github.com/mintuhouse/ownmx/blob/main/examples/check-failures.mjs) without deploying a Worker or creating credentials.
+
+```sh
+node examples/check-failures.mjs --demo
+```
+
+The demo runs the MCP client and server in memory with three fictional failures. One forward reached only some recipients. The Worker also blocked a loop and failed to submit an outgoing message.
+
+```json
+{ "demo": true, "failures": 3, "forwards": 1, "submissions": 1, "blockedLoops": 1, "partial": 1 }
+```
+
+Each failure counts once, regardless of the number of recipients. `partial` is a subset of `failures`. If it’s nonzero, check **Activity → Failures** before retrying. Sending to everyone again can create duplicates.
+
+For a live count, use a [read-only grant](#connect-a-headless-mcp-client) as shown below. The example pages through `mail.failed` events across all managed domains. It prints counts only. A zero count means no failures appear in the [retained history](#follow-events). It cannot confirm inbox delivery or see direct provider SMTP.
+
 ## Connect a headless MCP client
 
 With `MCP_ORIGIN` set, issue an expiring token. Both credential-creating commands refuse to print to an interactive terminal. Store the result somewhere private or pipe it directly to your credential manager.
@@ -278,6 +296,14 @@ printf '%s\n' '{"expiresIn":900}' | ownmx_admin grant >"$grant_file"
 ```
 
 Pass the resulting `token` to your MCP client as the bearer for the returned `resource`, using [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The server accepts initialization versions `2025-03-26`, `2025-06-18` and `2025-11-25`. It supports read-only `get_status`, `list_aliases`, `preview_route` and `list_events`. Both personal and OAuth grants can read all managed aliases and subscribe to the configured [ChatGPT event destinations](chatgpt.md). Neither grants admin or send access.
+
+To run the [failure summary](#count-mail-failures), keep `OWNMX_ORIGIN` set to the Worker you chose. The client checks the grant against that origin and refuses redirects. Run it in a subshell without the admin session.
+
+```sh
+(unset OWNMX_SESSION && node examples/check-failures.mjs --live < "$grant_file")
+```
+
+Live runs exit with `0` for no recorded failures, `1` for one or more failures, or `2` if the check could not finish. An incomplete read produces no counts. The demo exits with `0` on success.
 
 When finished, revoke the grant by ID and remove the temporary file.
 
