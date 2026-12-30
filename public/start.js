@@ -51,7 +51,19 @@ async function api(path, method = "GET", body) {
 function signInProblem() {
   const params = new URLSearchParams(location.search)
   if (params.get("signin") !== "denied") return ""
-  history.replaceState(null, "", location.pathname + location.hash)
+  // A failed request for extra permissions can leave the original session
+  // intact. Return to the relevant screen without reopening a setup dialog.
+  let page = location.hash
+  try {
+    if (!page && sessionStorage.getItem("ownmx:mail")) page = "#domains"
+    if (!page && sessionStorage.getItem("ownmx:resume")) page = "#setup"
+    sessionStorage.removeItem("ownmx:mail")
+    sessionStorage.removeItem("ownmx:resume")
+    sessionStorage.removeItem(draftKey)
+  } catch {
+    // The denial still needs to be visible if storage is disabled.
+  }
+  history.replaceState(null, "", location.pathname + page)
   switch (params.get("step")) {
     case "owner":
       return "This Cloudflare user doesn’t match CF_ADMIN_ID. Sign in as the owner or check the user ID in Worker settings."
@@ -61,7 +73,7 @@ function signInProblem() {
     case "state":
       return "The sign-in link expired or the browser lost its cookie. Start again in this tab with cookies enabled."
     case "consent":
-      return "Cloudflare didn’t grant access. Check the permissions registered on the private client, then try again."
+      return "Cloudflare didn’t grant the requested access. If you expected to approve it, check your OAuth client permissions and try again."
     case "identity":
       return "Cloudflare couldn’t verify your identity. Check that the OAuth client has User Details read access."
     default:
@@ -164,7 +176,15 @@ main.addEventListener("click", (event) => {
 try {
   const data = await api("state")
   workspace = await import("./app.js")
-  workspace.start(data, api, login, resumeDraft())
+  const problem = signInProblem()
+  workspace.start(data, api, login, problem ? "" : resumeDraft())
+  if (problem) {
+    const notice = document.createElement("p")
+    notice.className = "rule-note"
+    notice.setAttribute("role", "alert")
+    $("#content").before(notice)
+    notice.textContent = problem + " Your existing session is still active."
+  }
 } catch {
   if (!$(".login")) {
     main.innerHTML = `<section class="panel login"><h1>Couldn’t open OwnMX</h1>

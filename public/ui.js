@@ -65,7 +65,7 @@ function badge(label) {
 
 function modal(title, body, submit, save = "Save changes") {
   dialog.innerHTML = `<form><div class="top"><h2 id="dialog-title">${title}</h2>${btn("dismiss", icon("close"), "plain")}</div>
-    ${body}<p role="alert"></p>${submit ? `<div class="actions">${btn("dismiss", "Cancel")}<button class="${/^(Delete|Disconnect) /.test(save) ? "danger" : "primary"}">${save}</button></div>` : ""}</form>`
+    ${body}<p id="dialog-error" role="alert" tabindex="-1"></p>${submit ? `<div class="actions">${btn("dismiss", "Cancel")}<button class="${/^(Delete|Disconnect) /.test(save) ? "danger" : "primary"}">${save}</button></div>` : ""}</form>`
   if (!dialog.open) dialog.showModal()
   else {
     dialog.scrollTop = 0
@@ -83,18 +83,23 @@ function modal(title, body, submit, save = "Save changes") {
     button.disabled = true
     const label = button.textContent
     button.textContent = "Saving…"
+    let failure
     try {
       await submit(values)
     } catch (err) {
-      if (event.target.isConnected)
-        event.target.querySelector("[role=alert]").textContent = err.message
-      else if (!$(".login")) notify(err.message)
+      failure = err.message
     } finally {
       form.inert = false
       form.removeAttribute("aria-busy")
       button.textContent = label
       button.disabled = false
     }
+    if (!failure) return
+    if (dialog.open && form.isConnected) {
+      const error = form.querySelector("#dialog-error")
+      error.textContent = failure
+      error.focus()
+    } else if (!dialog.open && !$(".login")) notify(failure)
   })
 }
 async function copyValue(target, value) {

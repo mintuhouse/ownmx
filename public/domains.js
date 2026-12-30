@@ -235,6 +235,18 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
   void discover()
 
   async function reviewDomain(name, manual = false) {
+    // Updating the DNS results replaces the button the browser would focus
+    // on close. Register once across retries and the activation form.
+    if (!dialog.open)
+      dialog.addEventListener(
+        "close",
+        () => {
+          if (dialog.open || !list.isConnected || document.activeElement !== document.body) return
+          const target = list.querySelector('[data-zone="' + CSS.escape(name) + '"]') ?? search
+          target.focus()
+        },
+        { once: true },
+      )
     modal("Review " + esc(name), '<p role="status">Checking public mail records…</p>')
     const pending = dialog.querySelector('[role="status"]')
     const retry = '<button type="button" id="retry-dns" class="primary">Retry DNS</button>'

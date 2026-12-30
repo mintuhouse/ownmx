@@ -6,7 +6,7 @@ OwnMX has one administrator. Use a private [Cloudflare OAuth client](https://dev
 2. Set the exact redirect URL to `https://ownmx.example.workers.dev/api/cloudflare/callback`, replacing the host with your deployment. Press Return to add it. In **Search scopes**, search for a name such as **User Details**, then check **Read**. Use the five names below. Restrict consent to the intended account and zones when prompted.
 3. For the deploy button, follow [owner sign-in](deploy.md#2-set-up-owner-sign-in). For a manual deployment, set the four variables below under `vars` in `wrangler.jsonc`. If you enable MCP, use the same exact HTTPS origin for `MCP_ORIGIN` and `CF_ADMIN_ORIGIN`. The owner’s Cloudflare user ID differs from the account ID. If you don’t know it yet, set `CF_ADMIN_ID` to an empty string. A placeholder will block lookup.
 4. Complete the [deployment](manual.md#deploy-on-cloudflare), including the Worker secret `SESSION_SECRET`. If `CF_ADMIN_ID` is empty, open `/api/cloudflare/identify` on your Worker and sign in as the owner. This lookup works even on a headless Worker. It grants no admin access. Save the returned ID in your private `wrangler.jsonc` as `CF_ADMIN_ID` and run `wrangler deploy --config wrangler.jsonc` again.
-5. Open the portal or `/api/cli`, select **Sign in with Cloudflare**, check the requested permissions and approve. A denied or mismatched account returns to sign-in.
+5. Open the portal or `/api/cli`, select **Sign in with Cloudflare**, check the requested permissions and approve. If sign-in fails, check the reason shown in the portal. If you decline extra permissions while signed in, you can keep using your current session. To try again, reopen **Review DNS** in **Domains** or select the alias in **Setup**.
 
 ```json
 {

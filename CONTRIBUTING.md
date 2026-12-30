@@ -15,6 +15,12 @@ Choose a starting point and open [the local preview](http://127.0.0.1:8787). Kee
 
 The first three modes discard changes on exit. Use fictional addresses such as `sales@example.com` and mock provider responses. Keep real messages, credentials, local configuration, database files and deployment output out of commits and screenshots.
 
+### Check onboarding with a keyboard
+
+1. In `--discover` mode, open the [simulated permission denial](http://127.0.0.1:8787/?signin=denied&step=consent#domains). The dashboard should explain the denial once, keep the domain list available and leave all dialogs closed.
+2. Tab to **Review DNS** for `pinepost.example` and press Enter. Use `dmarc-reports` as the alias and check **Collect DMARC reports**. Choose **Activate email**. Focus should move to the reserved address error, with your inputs intact.
+3. Press Escape. Focus should return to **Review DNS**. Choose **Unchecked** in the filter and review another active domain. Once its DNS result removes the row from the filtered list, closing the dialog should focus **Find a domain**.
+
 ## Browser assets
 
 - `node scripts/build-matcher.mjs` rebuilds the playground’s `docs/assets/matcher.js` after changes to `src/pattern.ts` or `src/address.ts`. The public demo and offline CLI share fictional routes in `docs/assets/sample.js`. The parity test compares the browser result with the source matcher.
