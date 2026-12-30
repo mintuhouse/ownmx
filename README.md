@@ -50,6 +50,7 @@ In the dashboard, **Ask OwnMX** can answer “What failed recently?” or “Whi
 
 | I want to…                             | Start here                                                                                          |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Plan DNS and SMTP setup                | [Offline provider guide](docs/headless.md#provider-guide)                                           |
 | Set up a Worker and sign in            | [Deploy button](docs/deploy.md) or [manual installation](docs/manual.md)                            |
 | Add an address or move an existing one | [Domains and routes](docs/cloudflare.md) · [Migration](docs/migration.md)                           |
 | Reply from my domain                   | [SMTP settings](docs/manual.md#send-with-cloudflare-or-ses) · [Gmail](docs/manual.md#connect-gmail) |

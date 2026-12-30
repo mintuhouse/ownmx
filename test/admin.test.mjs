@@ -7,6 +7,24 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { adminTarget } from "../scripts/admin.mjs"
 
+test("admin help separates previews from writes without needing a session", () => {
+  const result = spawnSync(process.execPath, ["scripts/admin.mjs", "--help"], {
+    encoding: "utf8",
+    env: {},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const [read, write] = result.stdout.split("Make changes or send mail")
+  assert.match(read, /preview-rule < request.json +POST \/api\/rules\/preview/)
+  assert.match(read, /export-routes example.org NEW_FILE/)
+  assert.match(read, /watch-forward hello@example.org/)
+  assert.doesNotMatch(read, /DELETE|PATCH|PUT/)
+  assert.match(write, /send < request.json +POST \/api\/send/)
+  assert.match(write, /delete-rule < request.json +DELETE \/api\/rules/)
+  const reference = readFileSync("docs/headless.md", "utf8").split("| Command")[1].split("\n\n")[0]
+  for (const [, name] of result.stdout.matchAll(/^  ([a-z-]+) /gm))
+    assert.ok(reference.includes("`" + name + "`") || reference.includes("`" + name + " "), name)
+})
+
 test("headless preview and DMARC reads use a single encoded argument and never delete", () => {
   const address = "box+tags@example.org"
   assert.deepEqual(adminTarget("preview-rule", []), { method: "POST", path: "rules/preview" })

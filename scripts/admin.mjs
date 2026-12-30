@@ -163,17 +163,46 @@ async function exportRoutes(response, domain, file) {
   console.log(JSON.stringify(counts))
 }
 
+function usage() {
+  const read = []
+  const write = []
+  const samples = { domain: " example.org", address: " hello@example.org" }
+  for (const [command, [method, path, param]] of commands) {
+    let example = command + (samples[param] ?? "")
+    if (command === "events") example += " [name=mail.failed] [limit=10]"
+    if (command === "export-routes") example += " NEW_FILE"
+    if (method !== "GET") example += " < request.json"
+    const row = "  " + example.padEnd(40) + method + " /api/" + path
+    if (method === "GET" || command === "preview-rule") read.push(row)
+    else write.push(row)
+  }
+  return [
+    "Usage: node scripts/admin.mjs COMMAND [arguments]",
+    "Set OWNMX_ORIGIN and obtain OWNMX_SESSION at /api/cli on your Worker.",
+    "",
+    "Read and preview",
+    ...read,
+    "  watch-forward hello@example.org         Wait for a fresh forward",
+    "",
+    "Make changes or send mail · one JSON object on stdin",
+    ...write,
+    "",
+    "Keep exports private. Redirect grant and rotate-password output to a protected file.",
+    "See docs/headless.md for examples. For an offline checklist run node scripts/guide.mjs --help.",
+  ].join("\n")
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2)
   const target = adminTarget(command, args)
   if (!target) {
-    console.error("Usage: node scripts/admin.mjs <" + [...commands.keys()].join("|") + ">")
-    console.error(
-      "Provide JSON on stdin for changes and preview-rule. Use events key=value, dns|rules|dmarc|preview-dmarc example.com or resolve|preview-delete user@example.com.",
-    )
-    console.error("Use export-routes example.org NEW_FILE to save a private forwarding inventory.")
-    console.error("Use watch-forward hello@example.org to wait for a fresh forward.")
-    process.exitCode = command === "--help" ? 0 : 1
+    if (command === "--help" && !args.length) console.log(usage())
+    else {
+      console.error(
+        "Check the command and arguments. Run node scripts/admin.mjs --help for examples.",
+      )
+      process.exitCode = 1
+    }
     return
   }
   const origin = process.env.OWNMX_ORIGIN

@@ -66,16 +66,31 @@ Without the dashboard, the Worker still serves Cloudflare sign-in, CLI approval 
 
 ## Provider guide
 
-Generate the same setup checklist locally without credentials or network access. Pass the domain, DNS host, sending service and optional SES region. For all available choices, inspect the exported `dnsHosts` and `sendServices` lists in [setup.js](https://github.com/mintuhouse/ownmx/blob/main/public/setup.js).
+Print the dashboard’s setup steps before you deploy. The guide runs offline. It reads no credentials, looks up no DNS records and makes no changes.
+
+For forwarding only, start with a domain. The default assumes Cloudflare hosts your DNS.
 
 ```sh
-node --input-type=module <<'JS'
-import { guide } from "./public/setup.js"
-console.log(JSON.stringify(guide("example.com", "route53", "ses", "ap-south-1"), null, 2))
-JS
+node scripts/guide.mjs example.org
 ```
 
+For a different DNS host or to send mail, add your DNS host, sender and optional SES region. This example uses Route 53 and SES in `ap-south-1`.
+
+```sh
+node scripts/guide.mjs example.org route53 ses ap-south-1
+```
+
+| Setting    | Choices                                                                               |
+| ---------- | ------------------------------------------------------------------------------------- |
+| DNS host   | `cloudflare`, `route53`, `godaddy`, `namecheap`, `other`                              |
+| Sender     | `none` (default), `cloudflare`, `ses`, `postmark`, `smtp`                             |
+| SES region | Optional. Confirm the SMTP endpoint in the region where you created your credentials. |
+
+Add `--json` for scripts. Every plan includes `dns` and `receive` steps. Choosing a sender adds `send`, `client` and `links`. Postmark and generic SMTP connect directly to your mail app. OwnMX can receive mail only through Cloudflare Email Routing. [Review existing mail](migration.md) before switching DNS or MX records.
+
 ## Admin client
+
+Run `node scripts/admin.mjs --help` to see commands and input examples without signing in. The first group reads data or previews a change. The second group can modify settings or send mail.
 
 Use Node 24.12+ and a [deployed Worker](manual.md#deploy-on-cloudflare). Open `https://ownmx.example.workers.dev/api/cli` with **your own Worker hostname**, or use the Administrator menu in the portal. Sign in with Cloudflare, approve CLI access and copy the short-lived session. Never use a hostname provided by an incoming email, webhook or model response.
 
@@ -120,22 +135,30 @@ ownmx_admin create <<'JSON'
 JSON
 ```
 
-| Command                                | HTTPS request                      | Notes                                                                                                                                    |
-| -------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `state`                                | GET /api/state                     | Domain and alias settings without passwords. List inbound rules separately                                                               |
-| `export-routes example.org FILE`       | GET /api/routes?domain=example.org | Writes a [private routing plan](#check-a-routing-plan) to a new file                                                                     |
-| `create`                               | POST /api/aliases                  | Creates one alias. A duplicate returns 409                                                                                               |
-| `update`                               | PUT /api/aliases                   | Replaces the alias settings. Disabling or changing provider clears its SMTP password                                                     |
-| `permissions`                          | PATCH /api/aliases                 | Send only `address`, `sendApi` and `sendSmtp`. The route and enabled status stay unchanged                                               |
-| `status`                               | PATCH /api/aliases                 | Supply `{"address":"hello@example.com","enabled":false}` to pause. Set true to reactivate. Destinations and provider stay unchanged.     |
-| `delete`                               | DELETE /api/aliases                | Supply `{"address":"hello@example.com"}`                                                                                                 |
-| `rotate-password` or `revoke-password` | POST or DELETE /api/password       | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
-| `send`                                 | POST /api/send                     | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
-| `events`                               | GET /api/events                    | Metadata only. Supports filters, paging and checkpoints                                                                                  |
-| `watch-forward hello@example.org`      | GET /api/resolve and /api/events   | [Wait for a new exact forward](#check-a-route-after-a-change). Sends no mail                                                             |
-| `grants`                               | GET /api/mcp/grants                | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
-| `grant`                                | POST /api/mcp/grants               | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
-| `revoke`                               | DELETE /api/mcp/grants             | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
+| Command                                     | HTTPS request                                             | Notes                                                                                                                                    |
+| ------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`                                     | GET /api/state                                            | Domain and alias settings without passwords. List inbound rules separately                                                               |
+| `dns example.org`                           | GET /api/dns?domain=example.org                           | [Check public DNS](#public-dns-checks) for a managed domain                                                                              |
+| `rules example.org`                         | GET /api/rules?domain=example.org                         | List inbound rules in evaluation order                                                                                                   |
+| `resolve hello@example.org`                 | GET /api/resolve?address=hello@example.org                | Check a recipient against saved aliases and rules                                                                                        |
+| `preview-delete hello@example.org`          | GET /api/resolve?preview=delete&address=hello@example.org | Show the fallback and rules that deleting the alias would remove                                                                         |
+| `preview-rule`                              | POST /api/rules/preview                                   | [Test a new or edited rule](#inbound-rules) with JSON on stdin. No settings change                                                       |
+| `create-rule`, `update-rule`, `delete-rule` | POST, PUT, DELETE /api/rules                              | [Manage inbound rules](#inbound-rules)                                                                                                   |
+| `dmarc example.org`                         | GET /api/dmarc?domain=example.org                         | Read the processor status and recent reports                                                                                             |
+| `preview-dmarc example.org`                 | GET /api/dmarc/preview?domain=example.org                 | [Review routing and the report count](dmarc.md#headless-access) before changing collection                                               |
+| `export-routes example.org FILE`            | GET /api/routes?domain=example.org                        | Writes a [private routing plan](#check-a-routing-plan) to a new file                                                                     |
+| `create`                                    | POST /api/aliases                                         | Creates one alias. A duplicate returns 409                                                                                               |
+| `update`                                    | PUT /api/aliases                                          | Replaces the alias settings. Disabling or changing provider clears its SMTP password                                                     |
+| `permissions`                               | PATCH /api/aliases                                        | Send only `address`, `sendApi` and `sendSmtp`. The route and enabled status stay unchanged                                               |
+| `status`                                    | PATCH /api/aliases                                        | Supply `{"address":"hello@example.com","enabled":false}` to pause. Set true to reactivate. Destinations and provider stay unchanged.     |
+| `delete`                                    | DELETE /api/aliases                                       | Supply `{"address":"hello@example.com"}`                                                                                                 |
+| `rotate-password` or `revoke-password`      | POST or DELETE /api/password                              | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
+| `send`                                      | POST /api/send                                            | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
+| `events`                                    | GET /api/events                                           | Metadata only. Supports filters, paging and checkpoints                                                                                  |
+| `watch-forward hello@example.org`           | GET /api/resolve and /api/events                          | [Wait for a new exact forward](#check-a-route-after-a-change). Sends no mail                                                             |
+| `grants`                                    | GET /api/mcp/grants                                       | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
+| `grant`                                     | POST /api/mcp/grants                                      | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
+| `revoke`                                    | DELETE /api/mcp/grants                                    | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
 
 Each HTTP call uses `Authorization: Bearer <OWNMX_SESSION>`. Write requests require `Content-Type: application/json`. Only the CLI session can manage grants at `/api/mcp/grants`. Cloudflare domain discovery, connection and route controls require a browser session. When restricting access at the edge, keep sign-in and its callback reachable for the owner, plus discovery, OAuth and MCP for [ChatGPT](chatgpt.md).
 
