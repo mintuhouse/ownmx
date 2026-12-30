@@ -1,9 +1,38 @@
 import { randomBytes } from "node:crypto"
 import { closeSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { createInterface } from "node:readline"
 import { validDomain } from "../src/address.ts"
 
 const usage =
+  "For interactive setup, run one of these commands in a terminal.\n" +
+  "  node scripts/init.mjs --discover\n" +
+  "  node scripts/init.mjs --headless\n" +
   "Usage: node scripts/init.mjs <domain|--discover> <D1 UUID> <https://worker.account.workers.dev> [--headless]"
+
+export async function setupConfig(args, input = process.stdin, output = process.stderr) {
+  const [mode] = args
+  if (args.length !== 1 || !["--discover", "--headless"].includes(mode)) return config(args)
+  if (!input.isTTY || !output.isTTY) throw new Error(usage)
+
+  const terminal = createInterface({ input, output })
+  const lines = terminal[Symbol.asyncIterator]()
+  terminal.on("SIGINT", () => terminal.close())
+  async function ask(prompt) {
+    terminal.setPrompt(prompt + ": ")
+    if (!terminal.closed) terminal.prompt()
+    const { value, done } = await lines.next()
+    if (done || !value.trim()) throw new Error("Setup cancelled. No files were created.")
+    return value.trim()
+  }
+  try {
+    const domain = mode === "--headless" ? await ask("Initial mail domain") : mode
+    const id = await ask("D1 database UUID")
+    const origin = await ask("Worker HTTPS origin (no trailing slash)")
+    return config([domain, id, origin, mode === "--headless" ? mode : undefined])
+  } finally {
+    terminal.close()
+  }
+}
 
 function config([domain, id, origin, flag, ...extra]) {
   if (extra.length || (flag !== undefined && flag !== "--headless") || !origin)
@@ -43,11 +72,11 @@ function config([domain, id, origin, flag, ...extra]) {
   }
 }
 
+const paths = ["wrangler.jsonc", ".env.ownmx"]
+const exists =
+  "Setup stopped. Keep your existing wrangler.jsonc or .env.ownmx and configure manually."
+
 function init(settings) {
-  const paths = ["wrangler.jsonc", ".env.ownmx"]
-  const exists =
-    "Setup stopped. Keep your existing wrangler.jsonc or .env.ownmx and configure manually."
-  if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) throw new Error(exists)
   // Reserve both paths exclusively before generating or writing the secret.
   const opened = []
   try {
@@ -72,7 +101,8 @@ function init(settings) {
 if (import.meta.main && process.argv[2] === "--help") console.log(usage)
 else if (import.meta.main) {
   try {
-    const settings = config(process.argv.slice(2))
+    if (paths.some((path) => lstatSync(path, { throwIfNoEntry: false }))) throw new Error(exists)
+    const settings = await setupConfig(process.argv.slice(2))
     init(settings)
     console.log(
       [

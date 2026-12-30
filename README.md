@@ -25,9 +25,9 @@ The button creates a copy of the project. [Finish owner sign-in](docs/deploy.md#
 With Git and Node.js 24.12+ or 26, run the demo without installing packages.
 
 ```sh
-git clone https://github.com/mintuhouse/ownmx.git
-cd ownmx
-node examples/try-routing.mjs
+git clone https://github.com/mintuhouse/ownmx.git &&
+  cd ownmx &&
+  node examples/try-routing.mjs
 ```
 
 The example runs the Worker against an in-memory database. Try `node examples/try-routing.mjs shop-launch shop-old`. Both addresses match `shop-*`, but the paused exact alias blocks mail to `shop-old` even with a catch-all.

@@ -9,9 +9,9 @@ Give people an address like `hello@example.com` and read the mail in your usual 
 With Git and Node.js 24.12+ or 26, run these commands in a terminal. The demo uses sample records and a temporary database. It needs no Cloudflare account, installs no packages and sends no mail.
 
 ```sh
-git clone https://github.com/mintuhouse/ownmx.git
-cd ownmx
-npm run dev -- --discover
+git clone https://github.com/mintuhouse/ownmx.git &&
+  cd ownmx &&
+  npm run dev -- --discover
 ```
 
 1. Open [Domains in the demo](http://127.0.0.1:8787/#domains). Choose **Review DNS** beside `pinepost.example`.
@@ -30,19 +30,19 @@ Press Ctrl+C to stop the demo and discard the sample database. To explore a doma
 Stay in the `ownmx` directory. Sign in to Wrangler 4 with a Cloudflare account that has at least one visible domain. For an installation without the dashboard, follow the [headless guide](headless.md).
 
 1. Create a new database with `wrangler d1 create ownmx`. If prompted to update the public `wrangler.toml` template, decline. Copy the database UUID and pick an unused Worker name.
-2. Replace the sample UUID and Worker URL below. Use your exact HTTPS address without a trailing slash.
+2. Run setup in your terminal. Paste the database UUID, then enter your planned Worker URL in the form `https://worker.account.workers.dev`. Use your own Worker name and account subdomain without a trailing slash.
 
    ```sh
-   node scripts/init.mjs --discover 11111111-aaaa-4bbb-8ccc-111111111111 https://ownmx.example.workers.dev
+   node scripts/init.mjs --discover
    ```
 
 3. [Register a private Cloudflare OAuth client](cloudflare.md) using the callback printed by the script. Include the optional setup permissions for automatic activation. Set `CF_ACCOUNT_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Leave `CF_ADMIN_ID` empty unless you already know your Cloudflare user ID. Keep that file and `.env.ownmx` private.
 4. Deploy, then paste only the `SESSION_SECRET` value from `.env.ownmx` at the final prompt.
 
    ```sh
-   wrangler d1 migrations apply DB --remote --config wrangler.jsonc
-   wrangler deploy --config wrangler.jsonc
-   wrangler secret put SESSION_SECRET --config wrangler.jsonc
+   wrangler d1 migrations apply DB --remote --config wrangler.jsonc &&
+     wrangler deploy --config wrangler.jsonc &&
+     wrangler secret put SESSION_SECRET --config wrangler.jsonc
    ```
 
 5. Open the Worker URL. If you left `CF_ADMIN_ID` empty, choose **Find my user ID** and sign in as the owner. Copy your user ID into `CF_ADMIN_ID` in your private `wrangler.jsonc`, then run `wrangler deploy --config wrangler.jsonc` again. The lookup alone grants no admin access.

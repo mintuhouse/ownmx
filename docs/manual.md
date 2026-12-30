@@ -8,23 +8,28 @@ Use a current authenticated Wrangler 4 CLI with the target Cloudflare account. U
 
 ### New installation
 
-Start with an account that has at least one Cloudflare zone. Create a D1 database, then replace the sample UUID and Worker hostname below. If Wrangler offers to edit the public `wrangler.toml` template, decline. The portal discovers available zones through Cloudflare OAuth. You can choose your first domain after signing in.
+Start with an account that has at least one Cloudflare zone. Create a D1 database. If Wrangler offers to edit the public `wrangler.toml` template, decline.
 
 ```sh
 wrangler d1 create ownmx
-node scripts/init.mjs --discover 11111111-aaaa-4bbb-8ccc-111111111111 https://ownmx.your-account.workers.dev
 ```
 
-For an [API-only deployment](headless.md), replace `--discover` with an exact domain name and append `--headless`.
+Run setup in your terminal. Paste the database UUID from Wrangler, then enter the full HTTPS address of the Worker you plan to deploy, without a trailing slash.
+
+```sh
+node scripts/init.mjs --discover
+```
+
+You’ll choose a domain after signing in with Cloudflare. For an [API-only deployment](headless.md#set-up-a-worker), use `--headless` instead. It asks for the initial mail domain first.
 
 The script creates private `wrangler.jsonc` and `.env.ownmx` files and refuses to overwrite them. [Register the Cloudflare OAuth client](cloudflare.md) and fill in `CF_ACCOUNT_ID` and `CF_CLIENT_ID` in `wrangler.jsonc`. Set `CF_ADMIN_ID` if you know your Cloudflare user ID or leave it empty for the lookup below. Confirm that `CF_ADMIN_ORIGIN` and the OAuth callback use the intended Worker hostname.
 
-The generated `SESSION_SECRET` protects sessions and webhook credentials. Keep it private. It cannot sign you in. From a clean shell with no preset `SESSION_SECRET`, upload just that value to the Worker.
+The generated `SESSION_SECRET` protects sessions and webhook credentials. Keep it private. At the final Wrangler prompt, paste only its value from `.env.ownmx`.
 
 ```sh
-wrangler d1 migrations apply DB --remote --config wrangler.jsonc
-wrangler deploy --config wrangler.jsonc
-node --env-file=.env.ownmx -e 'process.stdout.write(process.env.SESSION_SECRET)' | wrangler secret put SESSION_SECRET --config wrangler.jsonc
+wrangler d1 migrations apply DB --remote --config wrangler.jsonc &&
+  wrangler deploy --config wrangler.jsonc &&
+  wrangler secret put SESSION_SECRET --config wrangler.jsonc
 ```
 
 If `CF_ADMIN_ID` is empty, open `/api/cloudflare/identify` on your Worker in a browser. This also works without the dashboard. Sign in as the intended owner. The lookup shows your user ID and leaves admin access locked. For manual installs, save that value as `CF_ADMIN_ID` in your private `wrangler.jsonc`, then run `wrangler deploy --config wrangler.jsonc` again.

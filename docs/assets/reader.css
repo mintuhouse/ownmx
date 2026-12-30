@@ -62,6 +62,29 @@
   margin-bottom: 1.4rem;
 }
 
+.sections {
+  margin-block: 1.25rem;
+  padding-inline: 1rem;
+  background: var(--wash);
+  border-radius: 10px;
+  font-size: 0.94rem;
+}
+
+.sections summary {
+  padding-block: 0.75rem;
+}
+
+.sections div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  padding-bottom: 0.75rem;
+  column-gap: 1.25rem;
+}
+
+.sections a {
+  padding-block: 0.35rem;
+}
+
 .reader h2 {
   margin-block: 2.5rem 1rem;
   padding-top: 2rem;
@@ -128,6 +151,46 @@
   background: none;
   padding: 0;
   white-space: inherit;
+}
+
+.example {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+  padding: 0.35rem 0.75rem 0.35rem 1.25rem;
+  border-radius: 10px 10px 0 0;
+  color: #c1cce0;
+  background: #1e293e;
+  font-size: 0.8125rem;
+}
+
+.example [role="status"] {
+  margin-left: auto;
+}
+
+.example button {
+  padding: 0.25rem 0.65rem;
+  border: 1px solid #64748b;
+  border-radius: 6px;
+  background: transparent;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+
+.example button:hover {
+  background: #33425e;
+}
+
+.example button:focus-visible {
+  outline-color: white;
+  outline-offset: 2px;
+}
+
+.example + pre {
+  margin-top: 0;
+  border-radius: 0 0 10px 10px;
 }
 
 /* Keep the table's native semantics and the page width, even for long API paths. */

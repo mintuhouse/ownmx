@@ -71,7 +71,7 @@ footer a,
   font-weight: 550;
   font-size: 15px;
 }
-header [aria-current="page"] {
+header [aria-current] {
   color: var(--blue);
 }
 .brand {

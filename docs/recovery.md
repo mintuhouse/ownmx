@@ -11,10 +11,10 @@ Keep the Worker release, private configuration and D1 backup together. A working
 
 ```sh
 umask 077
-backup_dir="$(mktemp -d "$HOME/ownmx-backup.XXXXXXXX")" || exit 1
 config=wrangler.jsonc
-wrangler d1 time-travel info DB --config "$config" --json > "$backup_dir/bookmark.json"
-wrangler d1 export DB --remote --config "$config" --output "$backup_dir/ownmx.sql"
+backup_dir="$(mktemp -d "$HOME/ownmx-backup.XXXXXXXX")" &&
+  wrangler d1 time-travel info DB --config "$config" --json > "$backup_dir/bookmark.json" &&
+  wrangler d1 export DB --remote --config "$config" --output "$backup_dir/ownmx.sql"
 ```
 
 Keep the [Time Travel bookmark](https://developers.cloudflare.com/d1/reference/time-travel/) with the backup. Check your plan’s retention window. The bookmark and the later [SQL export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) can differ if writes occur between them. Keep the original export untouched. Separately save Cloudflare’s routing rules, publishing settings and DNS inventory. A D1 restore leaves provider configuration as it is.
@@ -24,8 +24,8 @@ Keep the [Time Travel bookmark](https://developers.cloudflare.com/d1/reference/t
 Use a trusted, complete export from your installation. SQL files are executable. On a private machine, load the export into a fresh file with the SQLite CLI. Stop on any import error and use a new directory for another attempt.
 
 ```sh
-sqlite3 -bail "$backup_dir/restored.sqlite" < "$backup_dir/ownmx.sql"
-node scripts/recovery.mjs "$backup_dir/restored.sqlite"
+sqlite3 -bail "$backup_dir/restored.sqlite" < "$backup_dir/ownmx.sql" &&
+  node scripts/recovery.mjs "$backup_dir/restored.sqlite"
 ```
 
 The checker opens the local database read-only. It never contacts Cloudflare. It checks SQLite integrity, foreign keys, the default [D1 migration history](https://developers.cloudflare.com/d1/reference/migrations/), required schema objects, columns and local ownership links. It prints counts and findings without addresses, IDs or credentials. Run it with the code you plan to deploy.

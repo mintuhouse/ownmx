@@ -23,8 +23,8 @@ For your own domain, go to **Rules → Test multiple addresses offline → Downl
 
 ```sh
 umask 077
-plan_dir="$(mktemp -d "$HOME/ownmx-plan.XXXXXXXX")" || exit 1
-node scripts/admin.mjs export-routes example.org "$plan_dir/routes.json"
+plan_dir="$(mktemp -d "$HOME/ownmx-plan.XXXXXXXX")" &&
+  node scripts/admin.mjs export-routes example.org "$plan_dir/routes.json"
 ```
 
 This read-only request downloads one managed domain’s aliases, forwarding inboxes, expiry dates and rules in evaluation order. Leave this file out of Git. The CLI refuses to overwrite an existing file and prints counts only. It skips empty domains. You can also use the [fictional plan](https://github.com/mintuhouse/ownmx/blob/main/examples/routes.json) or an [export from a restored backup](recovery.md#export-forwarding-settings).
@@ -52,13 +52,15 @@ Use up to 500 cases and a v1 plan with 1–1,000 aliases and up to 1,000 rules, 
 
 ## Set up a Worker
 
-For a new installation, choose an initial domain and pass `--headless` to the [deployment helper](manual.md#deploy-on-cloudflare). Replace the example domain, D1 UUID and Worker origin with your own.
+For a new installation, [create a D1 database](manual.md#new-installation) and run the setup helper in a terminal. Enter the mail domain, database UUID and exact HTTPS Worker origin when prompted.
 
 ```sh
-node scripts/init.mjs example.com 12345678-1234-4123-8123-123456789abc https://ownmx.example.workers.dev --headless
+node scripts/init.mjs --headless
 ```
 
-To start with no managed domains, use `--discover` in place of the domain and leave off `--headless`. [Sign in and choose a zone](cloudflare.md#choose-a-domain) after deployment. You can then remove the `assets` object from `wrangler.jsonc` and redeploy with the same D1 binding. The selected domain stays connected. The state response lists portal selections in `importedDomains` and empty selections in `disconnectableDomains`. Cloudflare route management and domain disconnection require the [owner’s browser session](cloudflare.md#disconnect-safely). Disconnect managed routes before removing the dashboard if you plan to delete those aliases through the CLI.
+For scripts, pass all three values before the flag. Run `node scripts/init.mjs --help` for the argument order. Both modes write private files locally. Follow the printed instructions to configure OAuth and deploy.
+
+To start with no managed domains, run `node scripts/init.mjs --discover` instead. [Sign in and choose a zone](cloudflare.md#choose-a-domain) after deployment. You can then remove the `assets` object from `wrangler.jsonc` and redeploy with the same D1 binding. The selected domain stays connected. The state response lists portal selections in `importedDomains` and empty selections in `disconnectableDomains`. Cloudflare route management and domain disconnection require the [owner’s browser session](cloudflare.md#disconnect-safely). Disconnect managed routes before removing the dashboard if you plan to delete those aliases through the CLI.
 
 Without the dashboard, the Worker still serves Cloudflare sign-in, CLI approval and ChatGPT consent. Scripts run without a browser during the approved session. Add exact domains or subdomains to the comma-separated `DOMAINS` setting and redeploy when you need additional names without using the portal.
 
@@ -77,14 +79,18 @@ JS
 
 Use Node 24.12+ and a [deployed Worker](manual.md#deploy-on-cloudflare). Open `https://ownmx.example.workers.dev/api/cli` with **your own Worker hostname**, or use the Administrator menu in the portal. Sign in with Cloudflare, approve CLI access and copy the short-lived session. Never use a hostname provided by an incoming email, webhook or model response.
 
-In Bash or Zsh, set the same origin without a trailing slash. Paste the full session, including its `ownmx_cli_` prefix, at the hidden prompt to keep it out of shell history.
+In Bash or Zsh, run the block below. Enter your own HTTPS Worker origin without a trailing slash. Paste the full session, including its `ownmx_cli_` prefix, at the hidden prompt to keep it out of shell history.
 
 ```sh
-export OWNMX_ORIGIN=https://ownmx.example.workers.dev
-printf 'CLI session: '
-read -rs OWNMX_SESSION
-printf '\n'
-export OWNMX_SESSION
+{
+  unset OWNMX_SESSION OWNMX_ORIGIN
+  printf 'Worker origin: '
+  IFS= read -r OWNMX_ORIGIN </dev/tty &&
+    printf 'CLI session: ' &&
+    IFS= read -rs OWNMX_SESSION </dev/tty &&
+    export OWNMX_ORIGIN OWNMX_SESSION
+  printf '\n'
+}
 ```
 
 Define a command for this terminal and check the deployment. Replace `example.com` with a domain selected in the portal or listed in `DOMAINS`.
@@ -305,8 +311,8 @@ With `MCP_ORIGIN` set, issue an expiring token. Both credential-creating command
 
 ```sh
 umask 077
-grant_file="$(mktemp)"
-printf '%s\n' '{"expiresIn":900}' | ownmx_admin grant >"$grant_file"
+grant_file="$(mktemp)" &&
+  printf '%s\n' '{"expiresIn":900}' | ownmx_admin grant >"$grant_file"
 ```
 
 Pass the resulting `token` to your MCP client as the bearer for the returned `resource`, using [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). The server accepts initialization versions `2025-03-26`, `2025-06-18` and `2025-11-25`. It supports read-only `get_status`, `list_aliases`, `preview_route` and `list_events`. Both personal and OAuth grants can read all managed aliases and subscribe to the configured [ChatGPT event destinations](chatgpt.md). Neither grants admin or send access.
@@ -322,8 +328,8 @@ Live runs exit with `0` for no recorded failures, `1` for one or more failures, 
 When finished, revoke the grant by ID and remove the temporary file.
 
 ```sh
-node -e 'const {id}=JSON.parse(require("node:fs").readFileSync(0));console.log(JSON.stringify({id}))' <"$grant_file" | ownmx_admin revoke
-rm -- "$grant_file"
+node -e 'const {id}=JSON.parse(require("node:fs").readFileSync(0));console.log(JSON.stringify({id}))' <"$grant_file" | ownmx_admin revoke &&
+  rm -- "$grant_file"
 ```
 
 Before [rotating the Worker session key](cloudflare.md#migration-and-recovery), revoke grants for any encrypted webhook subscriptions you need to reconnect. Existing MCP grants stay active independently of browser and CLI sessions.

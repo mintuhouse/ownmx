@@ -11,9 +11,11 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough, Readable } from "node:stream"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { parseEnv } from "node:util"
+import { setupConfig } from "../scripts/init.mjs"
 import { canIdentifyOwner, config as ownerConfig } from "../src/cloudflare-auth.ts"
 
 const entry = fileURLToPath(new URL("../scripts/init.mjs", import.meta.url))
@@ -33,6 +35,30 @@ function setup(t) {
     spawnSync(process.execPath, [entry, ...args], { cwd, env: {}, encoding: "utf8" })
   return { path, read, run, files: () => readdirSync(cwd).toSorted() }
 }
+
+function prompt(mode, answers) {
+  const input = Readable.from(answers.map((answer) => answer + "\n"))
+  const output = new PassThrough()
+  input.isTTY = true
+  output.isTTY = true
+  return setupConfig([mode], input, output)
+}
+
+test("interactive setup produces the same settings as full positional arguments", async () => {
+  assert.deepEqual(
+    await prompt("--discover", [id, origin]),
+    await setupConfig(["--discover", id, origin]),
+  )
+  assert.deepEqual(await prompt("--headless", valid), await setupConfig([...valid, "--headless"]))
+})
+
+test("interactive setup stops on interruption, EOF, empty input or invalid values", async () => {
+  await assert.rejects(prompt("--discover", ["\x03"]), /cancelled/)
+  await assert.rejects(prompt("--discover", [id]), /cancelled/)
+  await assert.rejects(prompt("--headless", [""]), /cancelled/)
+  await assert.rejects(prompt("--discover", ["invalid", origin]), /UUID/)
+  await assert.rejects(prompt("--headless", [domain, id, origin + "/"]), /trailing slash/)
+})
 
 test("offline init creates a private pair with safe routes and no secret in output", (t) => {
   const { run, path, read, files } = setup(t)
@@ -113,6 +139,8 @@ test("invalid inputs never write files or echo supplied credentials", (t) => {
   const { run, files } = setup(t)
   for (const args of [
     [],
+    ["--discover"],
+    ["--headless"],
     ["a@example.org", id, origin],
     ["*.example.org", id, origin],
     ["127.0.0.1", id, origin],
@@ -142,6 +170,7 @@ test("either existing path stops setup without modifying data or following a sym
     const { run, read, path, files } = setup(t)
     writeFileSync(path(name), "existing")
     assert.equal(run().status, 1)
+    assert.match(run(["--discover"]).stderr, /Keep your existing/)
     assert.equal(read(name), "existing")
     assert.deepEqual(files(), [name])
   }

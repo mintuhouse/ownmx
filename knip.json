@@ -4,6 +4,7 @@
     "public/start.js!",
     "extension/popup.js!",
     "docs/assets/site.js",
+    "docs/assets/reader.js",
     "docs/assets/playground.js",
     "scripts/build-matcher.mjs",
     "examples/{try-routing,check-failures}.mjs",
