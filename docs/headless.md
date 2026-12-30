@@ -48,7 +48,20 @@ Make a private copy of the plan. Edit the plan, then run the same cases again. O
 - Optionally check every forwarding inbox in `destinations`. Order is ignored. Use the exact spelling saved in the plan.
 - Add `--json` for CI. Results use one-based case numbers and omit addresses and patterns. The exit code is 0 for success, 1 for a mismatch and 2 for invalid input. Keep private fixtures outside Git.
 
-Use up to 500 cases and a v1 plan with 1–1,000 aliases and up to 1,000 rules, with at most 50 rules per domain. Each file can be up to 2 MiB. The checker infers managed domains from aliases and uses the local clock. The export leaves out domains without aliases and DMARC collector state. Check those domains separately and use the authenticated `resolve` command for `dmarc-reports@`. Live provider rules, verified inboxes and delivery require a [separate check](#check-a-route-after-a-change).
+Use up to 500 cases and a v1 plan with 1–1,000 aliases and up to 1,000 rules, with at most 50 rules per domain. Each file can be up to 2 MiB. The checker infers managed domains from aliases. The export leaves out domains without aliases and DMARC collector state. Check those domains separately and use the authenticated `resolve` command for `dmarc-reports@`. Live provider rules, verified inboxes and delivery require a [separate check](#check-a-route-after-a-change).
+
+### Test an expiry before it happens
+
+The checker uses the current time unless you pass `--at` in Unix seconds. To see what happens when a shared target expires, copy `examples/routes.json` to a temporary file. Add `"expiresAt": 1893456000` to the `orders@example.org` alias in the copy. Run the same cases one second before the deadline and again at the deadline.
+
+```sh
+node scripts/check-routes.mjs temporary.json examples/cases.json --at=1893455999
+node scripts/check-routes.mjs temporary.json examples/cases.json --at=1893456000
+```
+
+All three cases pass on the first run. The second exits with code 1 because the wildcard and catch-all now reject mail. The paused exact alias still rejects as expected. In JSON output, `at` records the selected time and a rejected case includes a `reason` such as `expired`, `paused` or `unmatched`.
+
+This check applies deadlines to the settings in the file. An alias exported with `enabled: false` stays paused even if you choose an earlier time.
 
 ## Set up a Worker
 

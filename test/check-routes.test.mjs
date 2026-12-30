@@ -49,7 +49,7 @@ const routes = { version: 1, aliases, rules }
 const exact = { address: shop, target: shop, match: "exact" }
 
 // Exercise both output streams in a clean process, with no inherited credentials.
-function check(t, config, cases, status, json = true) {
+function check(t, config, cases, status, flags = ["--json"]) {
   const dir = mkdtempSync(join(tmpdir(), "ownmx-private-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const files = [config, cases].map((data) =>
@@ -60,7 +60,7 @@ function check(t, config, cases, status, json = true) {
     if (data !== undefined) writeFileSync(path, data)
     return path
   })
-  const result = spawnSync(process.execPath, [script, ...args, ...(json ? ["--json"] : [])], {
+  const result = spawnSync(process.execPath, [script, ...args, ...flags], {
     encoding: "utf8",
     env: {},
   })
@@ -72,8 +72,10 @@ function check(t, config, cases, status, json = true) {
   for (const [index, data] of files.entries()) {
     if (data !== undefined) assert.equal(readFileSync(args[index], "utf8"), data)
   }
-  if (status === 2 || !json) return null
+  if (status === 2) return null
+  if (!flags.includes("--json")) return result.stdout
   const report = JSON.parse(result.stdout)
+  if (!flags.some((flag) => flag.startsWith("--at="))) assert.ok(!Object.hasOwn(report, "at"))
   assert.equal(report.results.length, cases.length)
   assert.deepEqual(
     report.results.map((row) => row.case),
@@ -108,7 +110,50 @@ test("route checks honor expiry, disabled rules, numeric priority, ties and catc
     results.map((row) => row.action),
     cases.map((row) => (row.target ? "forward" : "reject")),
   )
+  assert.deepEqual(
+    results.map((row) => row.reason),
+    [undefined, "expired", undefined, undefined, "paused", undefined, "unmatched"],
+  )
   assert.ok(results.every((row) => row.ok === true))
+})
+
+test("--at expires exact and wildcard targets at the deadline without falling through", (t) => {
+  const plan = {
+    ...routes,
+    aliases: aliases.map((row) => (row.address === paused ? { ...row, expiresAt: 1 } : row)),
+    rules: [{ ...wildcard, target: expired }, rules[0]],
+  }
+  const cases = (target) => [
+    { address: expired, target, match: "exact" },
+    { address: "parcel-blue@pine.example", target, match: "wildcard" },
+    { address: paused, target: null, match: "exact" },
+  ]
+  assert.equal(check(t, plan, cases(expired), 0, ["--at=0", "--json"]).at, 0)
+  assert.equal(check(t, plan, cases(null), 0, ["--json", "--at=1"]).at, 1)
+  const text = check(t, plan, cases(null), 0, ["--at=1"])
+  assert.match(text, /1970-01-01T00:00:01/)
+  assert.match(text, /PASS 1 .*exact.*reject \(expired\)/)
+  const mismatch = check(t, plan, cases(expired), 1, ["--at=1", "--json"])
+  assert.equal(mismatch.failed, 2)
+  assert.equal(mismatch.results[1].reason, "expired")
+  const last = check(t, plan, cases(null), 0, ["--at=253402300799", "--json"])
+  assert.equal(last.at, 253402300799)
+})
+
+test("duplicate flags and invalid timestamps fail without echoing input", (t) => {
+  for (const flags of [
+    ["--json", "--json"],
+    ["--at=0", "--at=1"],
+    ["--sensitive-flag"],
+    ["--at="],
+    ["--at=-1"],
+    ["--at=+1"],
+    ["--at=1.5"],
+    ["--at=1e3"],
+    ["--at=253402300800"],
+    ["--json", "--at=sensitive-input"],
+  ])
+    check(t, routes, [exact], 2, flags)
 })
 
 test("a changed inbox, match type or target fails only that case and prints no private input", (t) => {
@@ -135,12 +180,12 @@ test("a changed inbox, match type or target fails only that case and prints no p
     results.map((row) => row.mismatches),
     [[], ["destinations"], ["match"], ["target"], ["target"], ["target"]],
   )
-  check(t, routes, cases, 1, false)
+  check(t, routes, cases, 1, [])
 })
 
 test("malformed or missing inputs are errors, distinct from route mismatches", (t) => {
   check(t, undefined, [exact], 2)
-  check(t, routes, '[{"address":"owner@pine.example"', 2, false)
+  check(t, routes, '[{"address":"owner@pine.example"', 2, [])
   check(t, { ...routes, version: 2 }, [exact], 2)
   check(t, routes, [exact, { address: shop }], 2)
   check(t, routes, [{ ...exact, match: "parcel-invalid" }], 2)

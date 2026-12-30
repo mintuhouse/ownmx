@@ -6,7 +6,9 @@ import { isObject, isStringList } from "../src/json.ts"
 import { previewRecipient, rulesApi } from "../src/rules.ts"
 import { database } from "../test/support/sqlite.mjs"
 
-const usage = "Usage: node scripts/check-routes.mjs routes.json cases.json [--json]"
+const usage =
+  "Usage: node scripts/check-routes.mjs routes.json cases.json [--at=UNIX_SECONDS] [--json]"
+const lastSecond = 253402300799
 class Invalid extends Error {}
 function requireInput(ok, message) {
   if (!ok) throw new Invalid(message)
@@ -39,21 +41,23 @@ async function loadAlias(env, row, index, now) {
   requireInput(
     typeof enabled === "boolean" &&
       (expiresAt === null ||
-        (Number.isSafeInteger(expiresAt) && expiresAt > 0 && expiresAt <= 253402300799)),
+        (Number.isSafeInteger(expiresAt) && expiresAt > 0 && expiresAt <= lastSecond)),
     label + " needs an enabled flag and a valid optional Unix deadline.",
   )
-  // Freeze deadlines at the start of the run. An expired exact alias is a
-  // reservation, so it must remain present when checking broader patterns.
+  // Freeze every deadline at the same instant. Preserve expired aliases so
+  // exact addresses still take precedence over broader patterns.
+  const expired = expiresAt !== null && expiresAt <= now
   const req = post("aliases", {
     address: row.address,
     destinations: row.destinations,
     provider: null,
-    enabled: enabled && (expiresAt === null || expiresAt > now),
+    enabled: enabled && !expired,
   })
   const res = await aliasesApi(req, "/api/aliases", env)
   requireInput(res.ok, label + " is duplicated or has invalid, repeated or internal destinations.")
+  return expired
 }
-async function load(env, plan) {
+async function load(env, plan, now) {
   requireInput(
     fields(plan, ["version", "aliases", "rules"]) &&
       plan.version === 1 &&
@@ -73,10 +77,10 @@ async function load(env, plan) {
     domains.add(row.address.split("@")[1].toLowerCase())
   }
   env.DOMAINS = Array.from(domains).join(",")
-  const now = Math.floor(Date.now() / 1000)
+  const expired = new Set()
   for (const [i, row] of plan.aliases.entries()) {
     // oxlint-disable-next-line no-await-in-loop -- Report the first invalid row and stop before the next write.
-    await loadAlias(env, row, i, now)
+    if (await loadAlias(env, row, i, now)) expired.add(row.address.toLowerCase())
   }
   for (const [i, rule] of plan.rules.entries()) {
     // oxlint-disable-next-line no-await-in-loop -- Insertion order breaks ties of equal priority.
@@ -88,9 +92,16 @@ async function load(env, plan) {
         ". Verify its fields, pattern, target, uniqueness and the 50-rule limit per domain.",
     )
   }
+  return expired
 }
 
-async function check(env, row, index) {
+function rejection(result, expired) {
+  if (result.blocked) return "loop"
+  if (!result.target) return "unmatched"
+  return expired.has(result.target) ? "expired" : "paused"
+}
+
+async function check(env, row, index, expired) {
   const number = index + 1
   requireInput(
     fields(row, ["address", "target", "match", "destinations"]) &&
@@ -125,13 +136,27 @@ async function check(env, row, index) {
     ok: !mismatches.length,
     match: result.match,
     action: target ? "forward" : "reject",
+    reason: target ? undefined : rejection(result, expired),
     mismatches,
   }
 }
 
 async function run(args) {
-  const [routes, cases, flag] = args
-  requireInput(routes && cases && args.length <= 3 && (!flag || flag === "--json"), usage)
+  const [routes, cases, ...options] = args
+  requireInput(routes && cases, usage)
+  let at
+  let json = false
+  for (const option of options) {
+    if (!json && option === "--json") json = true
+    else if (at === undefined && option.startsWith("--at=")) {
+      const value = option.slice(5)
+      requireInput(
+        /^\d{1,12}$/.test(value) && Number(value) <= lastSecond,
+        "Use whole Unix seconds from 0 through 253402300799 for --at.",
+      )
+      at = Number(value)
+    } else throw new Invalid(usage)
+  }
   const plan = read(routes, "routes")
   const checks = read(cases, "cases")
   requireInput(
@@ -140,20 +165,25 @@ async function run(args) {
   )
   const env = { DB: database() }
   try {
-    await load(env, plan)
+    const expired = await load(env, plan, at ?? Math.floor(Date.now() / 1000))
     const results = []
     for (const [i, row] of checks.entries()) {
       // oxlint-disable-next-line no-await-in-loop -- Bound memory and keep errors in file order.
-      results.push(await check(env, row, i))
+      results.push(await check(env, row, i, expired))
     }
     const failed = results.filter((row) => !row.ok).length
     const passed = results.length - failed
-    if (flag) console.log(JSON.stringify({ passed, failed, results }))
+    if (json) console.log(JSON.stringify({ at, passed, failed, results }))
     else {
+      if (at !== undefined)
+        console.log("Checking deadlines at " + new Date(at * 1000).toISOString())
       for (const row of results) {
         const label = row.ok ? "PASS" : "FAIL"
         const detail = row.ok ? "" : " · check " + row.mismatches.join(", ")
-        console.log(label + " " + row.case + " · " + row.match + " → " + row.action + detail)
+        const reason = row.reason ? " (" + row.reason + ")" : ""
+        console.log(
+          label + " " + row.case + " · " + row.match + " → " + row.action + reason + detail,
+        )
       }
       console.log(passed + " passed · " + failed + " failed · offline only")
     }
