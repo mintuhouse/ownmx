@@ -1,6 +1,6 @@
 import { $, dialog, esc, btn, icon, modal, notify, badge, preview } from "./ui.js"
 import { dnsIntro, dnsResults } from "./providers.js"
-import { dnsOverview, forwardingUse, scanDns, scanSelection } from "./setup.js"
+import { disconnectReview, dnsOverview, forwardingUse, scanDns, scanSelection } from "./setup.js"
 import { aliasAddress, aliasName, domainCatalog } from "./flow.js"
 export const mailAccess = (state) => preview || state.setup?.mailAccess
 export const mailLabels = {
@@ -17,13 +17,16 @@ function mailControls(setup, state, running = false) {
   if (running && setup.status === "pending")
     return '<span role="status">Checking Cloudflare…</span>'
   const retry = setup.status === "pending" || setup.status === "review"
-  const disconnect =
-    !setup.reports && state.dmarcDomains?.includes(setup.domain)
-      ? reportLink(setup.domain)
-      : btn("mail-disconnect", "Disconnect email", "link")
+  const blocked = setup.disconnectBlockers?.length
+  const access = mailAccess(state)
+  const actions = []
+  if (access && retry) actions.push(btn("mail-retry", "Retry setup"))
+  if (!access && (retry || !blocked)) actions.push(mailGrant(setup.domain))
+  if (blocked) actions.push(btn("mail-review", "Review disconnect", "link"))
+  else if (access) actions.push(btn("mail-disconnect", "Disconnect email", "link"))
   return `<div class="mail-controls" data-mail="${esc(setup.domain)}">
     ${badge(mailLabels[setup.status] || "Unknown")}
-    ${mailAccess(state) ? (retry ? btn("mail-retry", "Retry setup") : "") + disconnect : mailGrant(setup.domain)}
+    ${actions.join("")}
   </div>`
 }
 
@@ -46,6 +49,22 @@ export function mailPanel(setup, state, running) {
     ${setup.reports ? `<p>DMARC reports · dmarc-reports@${esc(setup.domain)}</p>` : ""}</div>
     ${mailControls(setup, state, running)}
   </section>`
+}
+
+export function reviewDisconnect(setup) {
+  const review = disconnectReview(setup.disconnectBlockers)
+  modal(
+    "Before disconnecting " + esc(setup.domain),
+    `<p>OwnMX found changes to the setup for <strong>${esc(setup.address)}</strong>. Nothing has been removed.</p>
+    <ul>${review.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>
+    <div class="links">
+      ${review.edit ? `<span data-address="${esc(setup.address)}">${btn("edit", "Edit original alias", "link")}</span>` : ""}
+      ${review.aliases ? `<button type="button" class="link" data-do="domain-aliases" data-domain="${esc(setup.domain)}">Review aliases</button>` : ""}
+      ${review.rules ? `<button type="button" class="link" data-do="domain-rules" data-domain="${esc(setup.domain)}">Review rules</button>` : ""}
+      ${review.reports ? reportLink(setup.domain) : ""}
+    </div>
+    <p>Return to Domains after reviewing these settings. OwnMX checks Cloudflare ownership again before cleanup.</p>`,
+  )
 }
 
 export function confirmMailDisconnect(setup, updateMail) {

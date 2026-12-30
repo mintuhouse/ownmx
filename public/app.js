@@ -9,7 +9,13 @@ import {
   closeMenu,
   confirmAlias,
 } from "./aliases.js"
-import { domainList, mailAccess, mailLabels, confirmMailDisconnect } from "./domains.js"
+import {
+  domainList,
+  mailAccess,
+  mailLabels,
+  confirmMailDisconnect,
+  reviewDisconnect,
+} from "./domains.js"
 import { showGuide } from "./forwarding.js"
 import { client, confirmSubmission } from "./providers.js"
 import { showRules } from "./rules.js"
@@ -364,10 +370,14 @@ document.addEventListener("click", async (event) => {
         activityAlias = a?.address
         location.hash = "activity"
         break
+      case "domain-aliases":
+      case "domain-rules":
       case "domain-dmarc":
+        if (!state.domains.includes(target.dataset.domain)) break
+        dialog.close()
         domain = target.dataset.domain
         focused = null
-        location.hash = "dmarc"
+        location.hash = action.slice("domain-".length)
         break
       case "mail-grant":
         try {
@@ -376,10 +386,16 @@ document.addEventListener("click", async (event) => {
           // Choose the domain again after authorizing.
         }
         break
+      case "mail-review":
       case "mail-retry":
       case "mail-disconnect": {
         const setup = mailSetup(target.closest("[data-mail]").dataset.mail)
-        if (!setup || !mailAccess(state) || mailBusy) break
+        if (!setup || mailBusy) break
+        if (action !== "mail-retry" && setup.disconnectBlockers?.length) {
+          reviewDisconnect(setup)
+          break
+        }
+        if (!mailAccess(state) || action === "mail-review") break
         if (action === "mail-disconnect") confirmMailDisconnect(setup, updateMail)
         else await updateMail({ domain: setup.domain })
         break

@@ -131,7 +131,7 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
     const [aliases, collectors, mailSetups, callbacks] = await Promise.all([
       stateAliases(env, names),
       dmarcDomains(env, names),
-      setupList(env),
+      names.length ? setupList(env) : [],
       callbackWarning(env),
     ])
     return json({

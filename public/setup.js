@@ -1,3 +1,56 @@
+const disconnectNotes = new Map([
+  [
+    "missing_alias",
+    "The original alias is missing. Compare your backup with the current installation before continuing.",
+  ],
+  ["paused", "The original alias must be enabled. Re-enabling it can resume forwarding."],
+  [
+    "destination",
+    "Restore the original alias’s single forwarding inbox, including its exact spelling.",
+  ],
+  ["provider", "Set the original alias’s Worker sending provider back to Cloudflare."],
+  [
+    "sending",
+    "Turn off API and SMTP sending on the original alias and revoke any remaining OwnMX SMTP password.",
+  ],
+  [
+    "expiry",
+    "Check the original alias’s expiry against your backup. Automatic setup requires no expiry.",
+  ],
+  [
+    "extra_aliases",
+    "Other aliases still use this domain. Plan where their mail will go before removing them.",
+  ],
+  ["rules", "Review and remove any pattern or catch-all rules, including disabled ones."],
+  [
+    "manual_reports",
+    "Review the separately configured DMARC collector before disabling it. Disabling deletes saved reports.",
+  ],
+  [
+    "report_ownership",
+    "Ownership of the report collector could not be verified. Check your backup before making changes.",
+  ],
+  [
+    "configured",
+    "The Worker also lists this domain in DOMAINS. Review that setting before disconnecting.",
+  ],
+])
+
+export function disconnectReview(codes) {
+  const issues = new Set(codes)
+  return {
+    notes: [...issues].map(
+      (code) => disconnectNotes.get(code) ?? "Refresh Domains and review the saved configuration.",
+    ),
+    edit:
+      !issues.has("missing_alias") &&
+      ["paused", "provider", "destination", "sending"].some((code) => issues.has(code)),
+    aliases: issues.has("extra_aliases"),
+    rules: issues.has("rules"),
+    reports: issues.has("manual_reports"),
+  }
+}
+
 export const dnsHosts = [
   { id: "cloudflare", label: "Cloudflare" },
   { id: "route53", label: "Amazon Route 53" },

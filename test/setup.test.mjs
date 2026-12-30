@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  disconnectReview,
   dnsBadges,
   dnsHosts,
   dnsOverview,
@@ -15,6 +16,30 @@ import {
 } from "../public/setup.js"
 
 const domain = "mail.example.com"
+
+test("disconnect review points owners to affected settings without offering a missing alias", () => {
+  const review = disconnectReview([
+    "provider",
+    "paused",
+    "extra_aliases",
+    "rules",
+    "manual_reports",
+  ])
+  assert.equal(review.notes.length, 5)
+  assert.ok(review.edit && review.aliases && review.rules && review.reports)
+  assert.match(review.notes.join(" "), /resume forwarding/)
+  assert.match(review.notes.join(" "), /deletes saved reports/)
+  const changed = disconnectReview([
+    "missing_alias",
+    "destination",
+    "report_ownership",
+    "private-unknown",
+  ])
+  assert.equal(changed.edit, false)
+  assert.equal(changed.reports, false)
+  assert.doesNotMatch(changed.notes.join(" "), /private-unknown/)
+  assert.deepEqual(disconnectReview([]).notes, [])
+})
 
 const empty = Object.freeze({
   domain,

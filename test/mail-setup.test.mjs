@@ -382,6 +382,69 @@ test("no teardown on drift, unlock, new rules, or another local alias", async (t
   assert.equal(data.writes.length, 4)
 })
 
+test("disconnect preview lists only local blocker codes and clears them after repairs", async (t) => {
+  const { env, run, data } = setup(t)
+  const active = { domain, address, status: "active" }
+  assert.deepEqual(await (await run()).json(), active)
+  const writes = [...data.writes]
+  const extra = "extra@" + domain
+  await env.DB.prepare(
+    "UPDATE aliases SET enabled=0, destinations=json_array(?), provider='ses', send_api=1 WHERE address=?",
+  )
+    .bind("changed@external.example", address)
+    .run()
+  await env.DB.prepare(
+    "INSERT INTO aliases(address,destinations,enabled) VALUES(?,json_array(?),0)",
+  )
+    .bind(extra, destination)
+    .run()
+  await env.DB.prepare(
+    "INSERT INTO inbound_rules(domain,kind,pattern,target,priority,enabled) VALUES(?,'catchall','*',?,1,0)",
+  )
+    .bind(domain, address)
+    .run()
+  await env.DB.prepare("INSERT INTO dmarc_collectors(domain,generation) VALUES(?,'manual')")
+    .bind(domain)
+    .run()
+  const [{ disconnectBlockers, ...details }] = await setupList(env)
+  assert.deepEqual(details, active)
+  assert.deepEqual(
+    disconnectBlockers.toSorted((a, b) => a.localeCompare(b, "en")),
+    ["destination", "extra_aliases", "manual_reports", "paused", "provider", "rules", "sending"],
+  )
+  await env.DB.prepare(
+    "UPDATE aliases SET enabled=1, destinations=json_array(?), provider='cloudflare', send_api=0 WHERE address=?",
+  )
+    .bind(destination, address)
+    .run()
+  await env.DB.prepare("DELETE FROM aliases WHERE address=?").bind(extra).run()
+  await env.DB.prepare("DELETE FROM inbound_rules WHERE domain=?").bind(domain).run()
+  assert.deepEqual(await setupList(env), [{ ...active, disconnectBlockers: ["manual_reports"] }])
+  await env.DB.prepare("DELETE FROM dmarc_collectors WHERE domain=?").bind(domain).run()
+  assert.deepEqual(await setupList(env), [active])
+  const configured = await withDomains({ ...env, DOMAINS: domain })
+  assert.deepEqual(await setupList(configured), [{ ...active, disconnectBlockers: ["configured"] }])
+  assert.deepEqual(data.writes, writes)
+})
+
+test("disconnect preview checks report ownership and keeps sending details private", async (t) => {
+  const { env, data, step } = setup(t)
+  await startReports(step)
+  const active = { domain, address, status: "active", reports: true }
+  assert.deepEqual(await (await step({ domain })).json(), active)
+  const writes = [...data.writes]
+  const blocked = [{ ...active, disconnectBlockers: ["sending"] }]
+  await env.DB.prepare("UPDATE aliases SET send_smtp=1").run()
+  assert.deepEqual(await setupList(env), blocked)
+  await env.DB.prepare("UPDATE aliases SET send_smtp=0, secret='private-test-hash'").run()
+  assert.deepEqual(await setupList(env), blocked)
+  await env.DB.prepare("UPDATE aliases SET secret=NULL").run()
+  assert.deepEqual(await setupList(env), [active])
+  await env.DB.prepare("UPDATE dmarc_collectors SET generation='changed'").run()
+  assert.deepEqual(await setupList(env), [{ ...active, disconnectBlockers: ["report_ownership"] }])
+  assert.deepEqual(data.writes, writes)
+})
+
 test("the DMARC collector blocks teardown before any provider removal", async (t) => {
   const { env, data, run, disconnect } = setup(t)
   assert.equal((await (await run()).json()).status, "active")

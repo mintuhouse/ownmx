@@ -215,7 +215,8 @@ async function inboxOptions(panel, targets, api) {
 }
 
 function expiryOptions(a, state) {
-  if (a && state.mailSetups?.some((setup) => setup.address === a.address)) return ""
+  if (a && state.mailSetups?.some((setup) => setup.address === a.address))
+    return "<p>OwnMX created this alias during setup. Save the original inbox before editing. To disconnect email later, you’ll need to restore the original inbox and sending settings.</p>"
   return `<label>Auto-pause<select name="lifetime">
     ${a?.expiresAt ? `<option value="">Keep current date · ${deadline(a)}</option>` : ""}
     <option value="${a?.expiresAt ? "never" : ""}">Never</option>

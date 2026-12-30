@@ -70,6 +70,18 @@ Filter by **No mail records found** to see where all six public checks came back
 
 Only the owner’s browser with all setup permissions can use `/api/cloudflare/mail`. Send same-origin JSON. POST `{"domain":"example.com","address":"hello@example.com","destination":"inbox@example.net"}` to activate. Add `"reports":true` to opt in during activation only. POST `{"domain":"example.com"}` to retry either setup. To disconnect, DELETE `{"domain":"example.com"}` for a standard setup or `{"domain":"example.com","reports":true}` to confirm removal of managed reporting and its saved reports. Inspect `status` in each response. Only `active` and `disconnected` indicate completion. The state endpoint lists saved progress under `mailSetups`, excluding the DNS and provider snapshots.
 
+### Review a disconnect
+
+If **Review disconnect** appears in **Setup** or **Domains**, open it to see what needs attention. This review uses saved settings and needs no extra Cloudflare permissions. It won’t change any settings.
+
+- **Edit original alias** opens the address created at activation. Check its original inbox, enabled state and provider. Turn off Worker sending and revoke any remaining OwnMX SMTP password before disconnecting. Re-enabling an alias can resume mail delivery.
+- **Review aliases** and **Review rules** show other dependencies. Plan where mail should go before removing any of them. Even paused aliases and disabled rules count.
+- Review any manually enabled DMARC collector separately. Disabling it deletes saved reports. A collector created during activation stays with that setup.
+
+Return to **Domains** and refresh. When local checks pass, **Disconnect email** still requires setup permissions, confirmation and fresh Cloudflare checks. If you can't verify the original settings, keep the domain connected and compare your [backup](recovery.md).
+
+The authenticated `GET /api/state` response includes `mailSetups[].disconnectBlockers` only when there are local issues. Codes identify alias changes (`paused`, `destination`, `provider`, `sending`, `expiry`, `missing_alias`), dependencies (`extra_aliases`, `rules`, `manual_reports`), inconsistent collector ownership (`report_ownership`) or a duplicate Worker domain setting (`configured`). The list omits the original inbox and provider snapshots.
+
 ### Discovery API
 
 These endpoints require the signed-in owner's browser session and `zone.read`. CLI and MCP credentials cannot list or connect zones.

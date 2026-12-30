@@ -42,16 +42,58 @@ const conflict = (message: string) => error(message, 409)
 const external =
   "Mail settings exist, changed or could not be verified. Review Cloudflare before continuing."
 
+// Advisory checks for the owner only. The disconnect path still takes a
+// lease, compares provider snapshots and checks dependencies in the write.
+const checks = [
+  "missing_alias",
+  "paused",
+  "destination",
+  "provider",
+  "sending",
+  "expiry",
+  "extra_aliases",
+  "rules",
+  "manual_reports",
+  "report_ownership",
+] as const
+
 export async function setupList(env: Env) {
   if (!env.CF_ACCOUNT_ID) return []
+  type Summary = Pick<Setup, "domain" | "address" | "status" | "reports"> &
+    Record<(typeof checks)[number], number | null>
+  const imported = env.importedDomains && new Set(env.importedDomains)
   const { results } = await env.DB.prepare(
-    "SELECT domain,address,status,reports FROM mail_setups WHERE account_id=? ORDER BY domain",
+    `SELECT s.domain,s.address,s.status,s.reports,
+       a.address IS NULL AS missing_alias, a.enabled=0 AS paused,
+       a.destinations<>json_array(s.destination) AS destination,
+       a.address IS NOT NULL AND a.provider IS NOT 'cloudflare' AS provider,
+       a.send_api OR a.send_smtp OR a.secret IS NOT NULL AS sending,
+       a.expires_at IS NOT NULL AS expiry,
+       totals.n>(a.address IS NOT NULL) AS extra_aliases,
+       EXISTS (SELECT 1 FROM inbound_rules WHERE domain=s.domain) AS rules,
+       s.reports=0 AND c.domain IS NOT NULL AS manual_reports,
+       s.reports=1 AND c.generation IS NOT s.operation AS report_ownership
+     FROM mail_setups s
+     LEFT JOIN aliases a ON a.address=s.address
+     LEFT JOIN dmarc_collectors c ON c.domain=s.domain
+     LEFT JOIN (SELECT lower(substr(address,instr(address,'@')+1)) AS domain,count(*) AS n
+       FROM aliases GROUP BY domain) totals ON totals.domain=s.domain
+     WHERE s.account_id=? ORDER BY s.domain`,
   )
     .bind(env.CF_ACCOUNT_ID.toLowerCase())
-    .all<Pick<Setup, "domain" | "address" | "status" | "reports">>()
-  return results.map(({ reports, ...row }) =>
-    reports ? Object.assign(row, { reports: true }) : row,
-  )
+    .all<Summary>()
+  return results.map((row) => {
+    const { domain, address, status, reports } = row
+    const disconnectBlockers: string[] = checks.filter((key) => row[key])
+    if (imported && !imported.has(domain)) disconnectBlockers.push("configured")
+    const item: Pick<Setup, "domain" | "address" | "status"> & {
+      reports?: true
+      disconnectBlockers?: string[]
+    } = { domain, address, status }
+    if (reports) item.reports = true
+    if (disconnectBlockers.length) item.disconnectBlockers = disconnectBlockers
+    return item
+  })
 }
 
 function identity(item: unknown, domain: string) {
