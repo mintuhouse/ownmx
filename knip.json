@@ -9,7 +9,7 @@
     "examples/try-routing.mjs",
     "dev.mjs",
     "scripts/{ai-ui.js,build-ui.mjs}",
-    "scripts/{admin,check-dns,deploy-check,doctor,init,recovery,verify}.mjs",
+    "scripts/{admin,check-dns,check-routes,deploy-check,doctor,init,recovery,verify}.mjs",
     "test/**/*.test.mjs",
     "examples/build-plugin.mjs"
   ],

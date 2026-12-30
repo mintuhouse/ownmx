@@ -32,6 +32,8 @@ node examples/try-routing.mjs
 
 The example runs the Worker against an in-memory database. Try `node examples/try-routing.mjs shop-launch shop-old`. Both addresses match `shop-*`, but the paused exact alias blocks mail to `shop-old` even with a catch-all.
 
+To [test your routing rules](docs/headless.md#check-a-routing-plan) before a change, run `node scripts/check-routes.mjs examples/routes.json examples/cases.json`. It works offline and returns a failing exit code for CI when an address goes to the wrong inbox.
+
 For the dashboard, run this from the same directory.
 
 ```sh

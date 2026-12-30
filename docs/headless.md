@@ -11,6 +11,35 @@ node examples/try-routing.mjs --no-catchall mystery
 
 The [example](https://github.com/mintuhouse/ownmx/blob/main/examples/try-routing.mjs) calls the Worker’s email handler with fictional addresses, an in-memory database and a simulated mail transport. A paused exact alias blocks fallback. An unmatched address reaches the catch-all only when it’s enabled. For live mail, the provider must first deliver that recipient to the Worker.
 
+## Check a routing plan
+
+Keep the addresses that must work in a small test file. For example, if you add a catch-all, make sure a retired shop address still rejects mail and new orders still reach the right inbox.
+
+```sh
+node scripts/check-routes.mjs examples/routes.json examples/cases.json
+```
+
+Use the [fictional plan](https://github.com/mintuhouse/ownmx/blob/main/examples/routes.json) or a private copy of a [forwarding export](recovery.md#export-forwarding-settings). Edit the plan, then run the same cases again. OwnMX applies the plan to in-memory SQLite and checks each recipient with the Worker’s routing code. It never contacts a provider or changes either file.
+
+```json
+[
+  {
+    "address": "shop-launch@example.org",
+    "target": "orders@example.org",
+    "match": "wildcard",
+    "destinations": ["team@example.net"]
+  },
+  { "address": "shop-old@example.org", "target": null, "match": "exact" }
+]
+```
+
+- `target` is the alias that should forward the message. Use `null` for rejection, including a paused or expired alias. An expired exact alias still blocks fallback.
+- Optionally check `match` against `exact`, `wildcard`, `regex`, `catchall` or `none`. Rules with equal priority run in file order. The catch-all always comes last.
+- Optionally check every forwarding inbox in `destinations`. Order is ignored. Use the exact spelling saved in the plan.
+- Add `--json` for CI. Results use one-based case numbers and omit addresses and patterns. The exit code is 0 for success, 1 for a mismatch and 2 for invalid input. Keep private fixtures outside Git.
+
+Use up to 500 cases and a v1 plan with 1–1,000 aliases and up to 1,000 rules, with at most 50 rules per domain. Each file can be up to 2 MiB. The checker infers managed domains from aliases and uses the local clock. The export leaves out domains without aliases and DMARC collector state. Check those domains separately and use the authenticated `resolve` command for `dmarc-reports@`. Live provider rules, verified inboxes and delivery require a [separate check](#check-a-route-after-a-change).
+
 ## Set up a Worker
 
 For a new installation, choose an initial domain and pass `--headless` to the [deployment helper](manual.md#deploy-on-cloudflare). Replace the example domain, D1 UUID and Worker origin with your own.

@@ -1,0 +1,10 @@
+[
+  {
+    "address": "shop-launch@example.org",
+    "target": "orders@example.org",
+    "match": "wildcard",
+    "destinations": ["team@example.net"]
+  },
+  { "address": "shop-old@example.org", "target": null, "match": "exact" },
+  { "address": "unknown@example.org", "target": "orders@example.org", "match": "catchall" }
+]

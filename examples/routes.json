@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "aliases": [
+    { "address": "orders@example.org", "destinations": ["team@example.net"], "enabled": true },
+    { "address": "shop-old@example.org", "destinations": ["team@example.net"], "enabled": false }
+  ],
+  "rules": [
+    {
+      "domain": "example.org",
+      "kind": "wildcard",
+      "pattern": "shop-*",
+      "priority": 10,
+      "target": "orders@example.org",
+      "enabled": true
+    },
+    {
+      "domain": "example.org",
+      "kind": "catchall",
+      "pattern": "*",
+      "priority": 100,
+      "target": "orders@example.org",
+      "enabled": true
+    }
+  ]
+}

@@ -46,7 +46,7 @@ If the check passes, you can also write a private inventory for a move or manual
 node scripts/recovery.mjs "$backup_dir/restored.sqlite" --routes "$backup_dir/routes.json"
 ```
 
-Use a new output path. This file contains every saved alias and destination in the copy, its effective status and deadline, plus ordered inbound rules. Treat the addresses and patterns as private. Expiry uses the local clock. The export omits credentials, sending permissions, grants, provider rules, ownership records and history. Review the list against the domains you still manage. Recreate expired addresses as paused and verify each inbox before enabling mail. Keep the full backup for recovery.
+Use a new output path. This file contains every saved alias and destination in the copy, its effective status and deadline, plus ordered inbound rules. Treat the addresses and patterns as private. Expiry uses the local clock. The export omits credentials, sending permissions, grants, provider rules, ownership records and history. Review the list against the domains you still manage. Recreate expired addresses as paused and verify each inbox before enabling mail. You can [test a copy of the plan offline](headless.md#check-a-routing-plan) before making changes. Keep the full backup for recovery.
 
 ## Upgrade an existing copy
 

@@ -18,3 +18,7 @@ coverage/
 wrangler.*.jsonc
 !wrangler.example.jsonc
 docs/assets/*.mp4.sb-*
+
+# Private local route fixtures
+/routes.json
+/cases.json
