@@ -4,11 +4,14 @@ import { streamAnswer } from "./answers.js"
 const examples = ["Which aliases are paused?", "What failed recently?", "How is DMARC doing?"]
 
 export function ask({ domain, aliases, api, pages }) {
+  const prompts = aliases.some((alias) => alias.expiresAt)
+    ? [...examples, "Which aliases expire soon?"]
+    : examples
   modal(
     "Ask OwnMX",
     `<div class="assistant">
     <p>Read-only answers for <strong>${esc(domain)}</strong>. Questions stay in this tab and disappear when you close this window.</p>
-    <div class="prompts">${examples.map((text) => `<button type="button">${text} ${icon("arrow", 15)}</button>`).join("")}</div>
+    <div class="prompts">${prompts.map((text) => `<button type="button">${text} ${icon("arrow", 15)}</button>`).join("")}</div>
     <div class="ask-field"><input aria-label="Question" placeholder="Ask about this domain…" maxlength="240" autocomplete="off" spellcheck="false" required>
     <button type="submit" class="primary">Ask</button></div>
     <div class="response" role="status" aria-atomic="true"></div>

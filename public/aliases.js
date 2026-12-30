@@ -7,6 +7,9 @@ import {
   parseTargets,
   randomAliasName,
   expiryChange,
+  expiryLabel,
+  expiresSoon,
+  ruleUsageLabel,
 } from "./flow.js"
 function person(email) {
   const parts = email.split("@")[0].split(/[._-]/).filter(Boolean)
@@ -18,10 +21,9 @@ function empty() {
   return `<div class="empty">Create an alias to start forwarding mail. ${btn("create", "New alias", "link")}</div>`
 }
 
-function deadline(alias) {
-  if (!alias?.expiresAt) return ""
-  const date = new Date(alias.expiresAt * 1000)
-  return esc((date.getTime() <= Date.now() ? "Expired " : "Expires ") + date.toLocaleString())
+function ruleNotice(alias, detail) {
+  const label = ruleUsageLabel(alias)
+  return label ? `<p class="rule-note"><strong>${esc(label)}.</strong> ${detail}</p>` : ""
 }
 export function showAliases(content, { aliases, api, state, domain, mailSetup }) {
   const canCheck = state.setup?.cloudflare || preview
@@ -29,7 +31,7 @@ export function showAliases(content, { aliases, api, state, domain, mailSetup })
   content.innerHTML = `<div class="tools">
       <label class="search">${icon("search", 19)}<input id="search" type="search" placeholder="Search aliases…" aria-label="Search aliases and destinations"></label>
       <label class="select">${icon("filter")}<span id="filtertext">All statuses</span>${icon("down", 15)}
-        <select id="filter" aria-label="Filter by status"><option>All statuses</option><option>Enabled</option><option>Paused</option><option id="review-filter" hidden disabled>Needs review</option></select></label>
+        <select id="filter" aria-label="Filter aliases"><option>All statuses</option><option>Enabled</option><option>Paused</option><option>Rule targets</option><option>Expires soon</option><option id="review-filter" hidden disabled>Needs review</option></select></label>
       ${canCheck ? '<button id="check-routes" type="button">Check routes</button>' : ""}
       ${btn("create", icon("add", 19) + "New alias", "primary")}</div>
       <p role="status" id="route-summary"></p><div class="table"><div class="row labels"><span>Alias</span><span>Forwards to</span><span>Mail client</span><span>Alias state</span></div><div id="rows"></div></div>
@@ -88,13 +90,15 @@ export function showAliases(content, { aliases, api, state, domain, mailSetup })
     const term = $("#search").value.trim().toLowerCase()
     const filter = $("#filter").value
     $("#filtertext").textContent = filter
-    const list = aliases.filter(
-      (a) =>
-        [a.address, ...a.destinations].some((d) => d.toLowerCase().includes(term)) &&
-        (filter === "Needs review"
-          ? !results.size || results.get(a.address)?.issue
-          : filter === "All statuses" || a.enabled === (filter === "Enabled")),
-    )
+    const now = Date.now()
+    const list = aliases.filter((a) => {
+      if (![a.address, ...a.destinations].some((d) => d.toLowerCase().includes(term))) return false
+      if (filter === "Rule targets") return a.ruleUsage?.count > 0
+      if (filter === "Expires soon") return expiresSoon(a, now)
+      if (filter === "Needs review") return !results.size || results.get(a.address)?.issue
+      return filter === "All statuses" || a.enabled === (filter === "Enabled")
+    })
+    if (filter === "Expires soon") list.sort((a, b) => a.expiresAt - b.expiresAt)
     $("#rows").innerHTML =
       list
         .map(
@@ -105,7 +109,8 @@ export function showAliases(content, { aliases, api, state, domain, mailSetup })
     <button class="plain sending" data-do="client" aria-label="Client settings for ${esc(a.address)}">${icon("sending", 16)} Settings</button>
     <button class="status ${a.enabled ? "on" : ""}" data-do="toggle" aria-label="${a.enabled ? "Pause" : "Activate"} ${esc(a.address)}">${a.enabled ? "Enabled" : "Paused"}</button>
     <button class="plain more" data-do="more" aria-expanded="false" aria-label="Actions for ${esc(a.address)}">${icon("more", 19)}</button>
-    ${a.expiresAt ? `<small class="route-result">${deadline(a)}</small>` : ""}
+    ${a.expiresAt ? `<small class="route-result">${esc(expiryLabel(a, now))}</small>` : ""}
+    ${a.ruleUsage ? `<button type="button" class="link route-result" data-do="domain-rules" data-domain="${esc(domain)}" aria-label="${esc(a.address)} · ${esc(ruleUsageLabel(a))} · Open rules" ${!a.enabled || expiresSoon(a, now) ? "data-issue" : ""}>${esc(ruleUsageLabel(a))} ${icon("arrow", 14)}</button>` : ""}
     ${routeResult(a)}
   </div>`,
         )
@@ -117,6 +122,7 @@ export function showAliases(content, { aliases, api, state, domain, mailSetup })
         : empty())
     const total = aliases.length
     $("#count").textContent =
+      (filter === "Expires soon" ? "Auto-pause in the next 7 days · " : "") +
       (list.length === total ? "" : list.length + " of ") +
       total +
       (total === 1 ? " alias" : " aliases")
@@ -218,7 +224,7 @@ function expiryOptions(a, state) {
   if (a && state.mailSetups?.some((setup) => setup.address === a.address))
     return "<p>OwnMX created this alias during setup. Save the original inbox before editing. To disconnect email later, you’ll need to restore the original inbox and sending settings.</p>"
   return `<label>Auto-pause<select name="lifetime">
-    ${a?.expiresAt ? `<option value="">Keep current date · ${deadline(a)}</option>` : ""}
+    ${a?.expiresAt ? `<option value="">Keep current date · ${esc(expiryLabel(a))}</option>` : ""}
     <option value="${a?.expiresAt ? "never" : ""}">Never</option>
     <option value="1">In 24 hours</option>
     <option value="7">In 7 days</option>
@@ -234,6 +240,7 @@ export function editor(a, { api, domain, state, change, draftLocal = "" }) {
     <label>Alias<div class="field"><input aria-label="Alias name" name="local" maxlength="254" autocapitalize="none" spellcheck="false" placeholder="hello" required
       value="${esc(a ? a.address.split("@")[0] : draftLocal)}" ${a ? "readonly" : ""}><span>@${esc(domain)}</span></div></label>
     ${a ? "" : '<button type="button" class="link" id="random-alias">Generate random name</button>'}
+    ${ruleNotice(a, "Changing inboxes reroutes matching mail. If this alias pauses or expires, OwnMX rejects that mail without trying another rule.")}
     <div id="inbox-options" role="status" hidden></div>
     <label>Forward to<textarea rows="2" required name="targets" placeholder="you@example.com">${esc(a?.destinations.join("\n") || "")}</textarea></label>
     <small>Paste up to 10 verified external inboxes, separated by commas or new lines.</small>
@@ -416,7 +423,8 @@ export async function confirmAlias(action, a, setup, change, api) {
   modal(
     title,
     `<p>${esc(a.address)} will ${a.enabled ? "reject incoming mail." : "accept mail routed to this Worker."}</p>
-     ${!a.enabled && a.expiresAt ? `<p>${deadline(a)}. Activation clears an expired deadline and keeps any future deadline. Create a new OwnMX SMTP password if needed.</p>` : ""}
+     ${ruleNotice(a, a.enabled ? "Matching mail will be rejected without trying another rule." : "Matching mail can also start forwarding to this alias’s inboxes.")}
+     ${!a.enabled && a.expiresAt ? `<p>${esc(expiryLabel(a))}. Activation clears an expired deadline and keeps any future deadline. Create a new OwnMX SMTP password if needed.</p>` : ""}
      ${a.enabled ? revokeNotice : ""}`,
     () => change("PATCH", { address: a.address, enabled: !a.enabled }, "Alias updated"),
     title,

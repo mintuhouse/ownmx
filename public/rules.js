@@ -1,14 +1,36 @@
 import { $, dialog, btn, esc, icon, notify, modal, badge } from "./ui.js"
 import { catchallSummary } from "./setup.js"
+import { expiryLabel } from "./flow.js"
 const ruleKinds = { wildcard: "Wildcard", regex: "Regular expression", catchall: "Catch-all" }
 
-export async function showRules(content, { api, state, domain, aliases, byAddress, render }) {
+function targetStatus(alias) {
+  if (!alias) return "Target unavailable"
+  if (!alias.enabled) return "Target paused"
+  return expiryLabel(alias)
+}
+
+export async function showRules(content, { api, state, domain, aliases, byAddress, load }) {
   async function changeRule(method, body) {
     const form = dialog.querySelector("form")
     await api("rules", method, body)
-    if (form.isConnected) dialog.close()
-    if (content.isConnected) render()
-    notify(method === "DELETE" ? "Rule deleted" : "Rule saved")
+    const message = method === "DELETE" ? "Rule deleted" : "Rule saved"
+    try {
+      // Rule changes can affect more than one alias's usage count.
+      await load()
+      notify(message)
+    } catch {
+      notify(message + ". Reload to see the latest rules and targets.")
+    } finally {
+      if (form.isConnected) dialog.close()
+    }
+  }
+
+  function targetCell(address) {
+    const alias = byAddress(address)
+    const status = targetStatus(alias)
+    const label = esc(address)
+    return `<div>${alias ? `<button class="link" type="button" data-do="edit" data-address="${label}" aria-label="Edit alias ${label}">${label}</button>` : label}
+      ${status ? `<small class="red">${esc(status)}</small>` : ""}</div>`
   }
 
   function editRule(rules, rule) {
@@ -31,8 +53,8 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
         .join("")}</select></label>
       <label>Pattern<input name="pattern" required maxlength="128" value="${esc(rule?.kind === "catchall" ? "" : (rule?.pattern ?? ""))}" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="match-help"></label>
       <small id="match-help"></small>
-      <label>Target alias<select name="target" required><option value="">Select an alias</option>${targets}</select></label>
-      <small>Mail uses this alias’s forwarding destinations. A paused target rejects matching mail.</small>
+      <label>Target alias<select name="target" required aria-describedby="target-help"><option value="">Select an alias</option>${targets}</select></label>
+      <small id="target-help" role="status"></small>
       <label>Priority<input name="priority" type="number" min="1" max="9999" required value="${esc(rule?.priority ?? 100)}"></label>
       <small id="priority-help">1–9999, lowest first. Older rules win ties.</small>
       <label class="check"><input name="enabled" type="checkbox" ${!rule || rule.enabled ? "checked" : ""}>Enable rule</label>
@@ -54,6 +76,17 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
     const kind = $('dialog [name="kind"]')
     const pattern = $('dialog [name="pattern"]')
     const priority = $('dialog [name="priority"]')
+    const target = $('dialog [name="target"]')
+    function showTarget() {
+      const status = target.value && targetStatus(byAddress(target.value))
+      const help = $("#target-help")
+      help.classList.toggle("red", Boolean(status))
+      help.textContent = status
+        ? status + ". A paused or expired target rejects matching mail without trying another rule."
+        : "Matching mail goes to this alias’s forwarding inboxes."
+    }
+    target.addEventListener("change", showTarget)
+    showTarget()
     function showFields() {
       const fallback = kind.value === "catchall"
       for (const field of [pattern, priority]) {
@@ -153,7 +186,7 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
               (rule, i) => `<div class="rule-line">
       <span class="rule-order">${rule.kind === "catchall" ? "Last" : esc(rule.priority)}</span>
       <div><code>${esc(rule.pattern)}</code><small>${esc(ruleKinds[rule.kind])}</small></div>
-      <div>${esc(rule.target)}${byAddress(rule.target)?.enabled ? "" : '<small class="red">Target paused</small>'}</div>
+      ${targetCell(rule.target)}
       <span class="status ${rule.enabled ? "on" : ""}">${rule.enabled ? "Enabled" : "Disabled"}</span>
       <div class="rule-actions">
         <button type="button" class="link" data-edit="${i}" aria-label="Edit rule ${esc(rule.pattern)}">Edit</button>
@@ -204,7 +237,7 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
   $("#add-rule")?.addEventListener("click", () => editRule(rules))
   content.querySelector(".rule-list").addEventListener("click", (event) => {
     const button = event.target.closest("button")
-    if (!button) return
+    if (!button || button.hasAttribute("data-do")) return
     if (button.hasAttribute("data-edit")) {
       editRule(rules, rules[button.dataset.edit])
       return

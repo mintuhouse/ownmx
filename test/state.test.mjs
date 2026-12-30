@@ -23,7 +23,10 @@ test("first-run state skips alias and collector reads before a domain is connect
   assert.deepEqual(result.aliases, [])
   assert.deepEqual(result.dmarcDomains, [])
   for (const call of reads.mock.calls) {
-    assert.doesNotMatch(call.arguments[0], /\b(aliases|dmarc_collectors)\b/i)
+    assert.doesNotMatch(
+      call.arguments[0],
+      /\b(aliases|effective_aliases|inbound_rules|dmarc_collectors)\b/i,
+    )
   }
 })
 
@@ -59,4 +62,31 @@ test("state reads only scoped aliases and password indicators, preserving discon
   // Even malformed legacy records still occupy the domain and prevent disconnect.
   assert.equal(rows.length, 3)
   for (const row of rows) assert.ok(!Object.hasOwn(row, "secret"))
+})
+
+test("state counts enabled rules even when the target is paused or expired", async (t) => {
+  const { env, state } = await setup(t)
+  env.DOMAINS = "example.org"
+  await env.DB.prepare(
+    `INSERT INTO aliases(address, destinations, enabled, expires_at) VALUES
+     ('expired@example.org', '["inbox@example.net"]', 1, 1),
+     ('paused@example.org', '["inbox@example.net"]', 0, NULL),
+     ('unused@example.org', '["inbox@example.net"]', 1, NULL)`,
+  ).run()
+  await env.DB.prepare(
+    `INSERT INTO inbound_rules(domain, kind, pattern, target, priority, enabled) VALUES
+     ('example.org', 'regex', 'private-[0-9]+', 'expired@example.org', 1, 1),
+     ('example.org', 'wildcard', 'private-*', 'paused@example.org', 2, 1),
+     ('example.org', 'wildcard', 'private-old*', 'paused@example.org', 3, 0),
+     ('example.org', 'catchall', '*', 'paused@example.org', 4, 1),
+     ('example.org', 'wildcard', 'private-test*', 'unused@example.org', 5, 0)`,
+  ).run()
+  const { aliases } = await state()
+  const [expired, paused, unused] = aliases
+  assert.equal(expired.enabled, false)
+  assert.deepEqual(expired.ruleUsage, { count: 1, catchAll: false })
+  assert.equal(paused.enabled, false)
+  assert.deepEqual(paused.ruleUsage, { count: 2, catchAll: true })
+  assert.ok(!Object.hasOwn(unused, "ruleUsage"))
+  assert.doesNotMatch(JSON.stringify(aliases), /private-/)
 })

@@ -313,6 +313,29 @@ export function expiryChange(lifetime, now = Date.now()) {
   return { expiresAt: Math.floor(now / 1000) + Number(lifetime) * 86400 }
 }
 
+export function expiryLabel(alias, now = Date.now()) {
+  if (!alias?.expiresAt) return ""
+  const date = new Date(alias.expiresAt * 1000)
+  return (date.getTime() <= now ? "Expired " : "Expires ") + date.toLocaleString()
+}
+
+export function expiresSoon(alias, now = Date.now()) {
+  const remaining = alias.expiresAt * 1000 - now
+  return alias.enabled && remaining > 0 && remaining <= 7 * 86400000
+}
+
+export function ruleUsageLabel(alias) {
+  const usage = alias?.ruleUsage
+  if (!usage?.count) return ""
+  if (usage.count === 1) return usage.catchAll ? "Used by the catch-all" : "Used by 1 enabled rule"
+  return (
+    "Used by " +
+    usage.count +
+    " enabled rules" +
+    (usage.catchAll ? ", including the catch-all" : "")
+  )
+}
+
 // A pasted address can only use the domain the owner selected.
 export function aliasName(input, domain) {
   const value = input.trim()

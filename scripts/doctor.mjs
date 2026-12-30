@@ -1,9 +1,34 @@
 import { validDomain } from "../src/address.ts"
-import { routeCheck } from "../public/flow.js"
+import { expiresSoon, routeCheck } from "../public/flow.js"
 import { advertisesReadOnly, cliSession, readWorker, sessionHelp } from "./admin.mjs"
 import { checkDns } from "./check-dns.mjs"
 
 const usage = "Usage: node scripts/doctor.mjs [domain] [--sending=none|cloudflare|ses] [--json]"
+
+function ruleTargets(add, aliases) {
+  const now = Date.now()
+  const targets = aliases.filter(
+    ({ ruleUsage }) => Number.isSafeInteger(ruleUsage?.count) && ruleUsage.count > 0,
+  )
+  function review(rows, risk) {
+    if (!rows.length) return
+    const count = rows.reduce((total, row) => total + row.ruleUsage.count, 0)
+    const fallback = rows.some((row) => row.ruleUsage.catchAll) ? " Includes a catch-all." : ""
+    add(
+      "next",
+      "Rule targets",
+      `${count} enabled ${count === 1 ? "rule" : "rules"} ${risk}.${fallback} Run node scripts/admin.mjs rules with the domain to review targets.`,
+    )
+  }
+  review(
+    targets.filter((row) => !row.enabled || (row.expiresAt ?? Infinity) * 1000 <= now),
+    "would reject matching mail because of a paused or expired target",
+  )
+  review(
+    targets.filter((row) => expiresSoon(row, now)),
+    "will stop forwarding within 7 days unless you change the target or extend its deadline",
+  )
+}
 
 function routing(add, domain, state, history) {
   const selected = (address) =>
@@ -11,6 +36,7 @@ function routing(add, domain, state, history) {
   const aliases = state.aliases.filter((row) => selected(row?.address))
   const active = aliases.filter((row) => row.enabled)
   add("info", "Aliases", `${active.length} enabled out of ${aliases.length} saved.`)
+  ruleTargets(add, aliases)
   if (!active.length) {
     if (aliases.length)
       add("next", "Receiving", "Enable an alias with node scripts/admin.mjs status.")

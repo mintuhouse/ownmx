@@ -62,6 +62,10 @@ In **Aliases → New alias**, choose **Generate random name**, pick a verified i
 
 When time runs out, OwnMX rejects mail to that address even with a catch-all. It also blocks Worker sending and invalidates the OwnMX SMTP password. The alias stays reserved. Choose **Activate alias** to reuse it. Direct provider credentials in Gmail or other clients keep working until you revoke them at the provider.
 
+In **Aliases**, choose **Expires soon** to see active addresses due to pause in the next seven days, earliest first. Or open **Ask OwnMX** and choose **Which aliases expire soon?**
+
+Choose **Rule targets** to see which aliases handle mail for enabled rules. If a rule points to a paused or expired alias, matching mail is rejected. OwnMX won’t try another rule. To keep those messages flowing, open **Rules** and choose a different target or select the alias to extend its deadline.
+
 ### Optional browser shortcut
 
 For a Chromium browser, review the [extension source](https://github.com/mintuhouse/ownmx/tree/main/extension) in your checkout. Open the browser’s extensions page, enable Developer mode, choose **Load unpacked** and select the `extension` directory. No build is needed.

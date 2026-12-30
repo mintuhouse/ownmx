@@ -1,6 +1,31 @@
-import { alignmentTotals, eventAdvice, eventCounts } from "./flow.js"
+import { alignmentTotals, eventAdvice, eventCounts, expiresSoon } from "./flow.js"
 
 const reply = (page, text) => ({ text, page })
+
+function names(aliases) {
+  const list = aliases.slice(0, 3).map((alias) => alias.address)
+  const more =
+    aliases.length > list.length ? " and " + (aliases.length - list.length) + " more" : ""
+  return list.join(", ") + more
+}
+
+function deadlines(domain, aliases) {
+  const now = Date.now()
+  const due = aliases
+    .filter((alias) => alias.address.endsWith("@" + domain) && expiresSoon(alias, now))
+    .toSorted((a, b) => a.expiresAt - b.expiresAt)
+  if (!due.length)
+    return reply("aliases", `No active aliases on ${domain} expire in the next 7 days.`)
+  const warning = due.some((alias) => alias.ruleUsage?.catchAll)
+    ? " A catch-all target expires in this window."
+    : due.some((alias) => alias.ruleUsage?.count)
+      ? " Check the rules that use these aliases."
+      : ""
+  return reply(
+    "aliases",
+    `Auto-pause is due within 7 days for ${names(due)}.${warning} Choose Expires soon in Aliases to review the dates.`,
+  )
+}
 
 function activity(domain, events, aliases) {
   if (!events)
@@ -57,6 +82,7 @@ export function answer(question, { domain, aliases = [], reports, events }) {
       "I can explain your settings, but I can’t change them. Review the domain in Setup.",
     )
   if (/\b(dmarc|dkim|spf|authentication)\b/.test(query)) return authentication(domain, reports)
+  if (/\bexpir(e|es|ing|y|ation)\b/.test(query)) return deadlines(domain, aliases)
   if (/\b(fail(?:ed|ing|ures?)?|errors?|bounces?|activity|events?|recently)\b/.test(query))
     return activity(domain, events, aliases)
   if (/\b(rules?|wildcards?|regex|catch[ -]?all|patterns?)\b/.test(query))
@@ -78,9 +104,7 @@ export function answer(question, { domain, aliases = [], reports, events }) {
     if (!aliases.length)
       return reply("aliases", `There are no aliases on ${domain} yet. Choose New alias to add one.`)
     const paused = aliases.filter((alias) => !alias.enabled)
-    const names = paused.slice(0, 3).map((alias) => alias.address)
-    const more = paused.length > names.length ? ` and ${paused.length - names.length} more` : ""
-    const list = names.length ? ` Forwarding is paused for ${names.join(", ")}${more}.` : ""
+    const list = paused.length ? ` Forwarding is paused for ${names(paused)}.` : ""
     return reply(
       "aliases",
       `${domain} has ${aliases.length - paused.length} enabled and ${paused.length} paused.${list}`,

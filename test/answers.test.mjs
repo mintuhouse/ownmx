@@ -84,6 +84,32 @@ test("guidance stays read-only and never repeats a question", () => {
   assert.doesNotMatch(answer("hidden token", state).text, /hidden/)
 })
 
+test("expiry answers are scoped, ordered and warn about a catch-all outside the short list", async () => {
+  const now = Math.floor(Date.now() / 1000)
+  const due = [4, 3, 2, 1].map((day) => ({
+    enabled: true,
+    destinations: aliases[0].destinations,
+    address: "box" + day + "@" + domain,
+    expiresAt: now + day * 86400,
+    ruleUsage: day === 4 ? { count: 1, catchAll: true } : undefined,
+  }))
+  const [part] = await Array.fromAsync(
+    streamAnswer("Which aliases expire soon?", {
+      domain,
+      aliases: [
+        ...due,
+        { ...due[0], address: "outside@other.example" },
+        { ...aliases[1], expiresAt: now + 60 },
+      ],
+      api: () => assert.fail("Expiry answers are local"),
+    }),
+  )
+  assert.equal(part.data.page, "aliases")
+  assert.match(part.data.text, /box1@.*box2@.*box3@.*1 more.*catch-all/)
+  assert.doesNotMatch(part.data.text, /hidden|outside|help@|box4/)
+  assert.match(answer("expiring soon", state).text, /No active aliases/)
+})
+
 test("the SDK streams only local answers and reads only the relevant domain endpoint", async () => {
   const reads = []
   async function api(...args) {

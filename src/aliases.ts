@@ -11,17 +11,21 @@ export function smtpHost(env: Env) {
   return env.SMTP_TLS_HOST && validDomain(env.SMTP_TLS_HOST) ? env.SMTP_TLS_HOST : null
 }
 
-// Only fetch managed aliases and the password indicator, never SMTP digests.
+// Keep rule patterns and SMTP digests out of state. Enabled rules still
+// target a paused or expired alias, which rejects matching mail.
 export async function stateAliases(env: Env, names: string[]) {
   if (!names.length) return []
   const { results } = await env.DB.prepare(
-    `SELECT address, destinations, enabled, provider, send_api, send_smtp, expires_at,
-            COALESCE(secret <> '', 0) AS hasPassword
-     FROM effective_aliases WHERE lower(substr(address,instr(address,'@')+1))
-       IN (SELECT value FROM json_each(?)) ORDER BY address`,
+    `SELECT a.address, a.destinations, a.enabled, a.provider, a.send_api, a.send_smtp, a.expires_at,
+            COALESCE(a.secret <> '', 0) AS hasPassword,
+            COUNT(r.id) AS ruleCount, COUNT(*) FILTER (WHERE r.kind='catchall') AS catchAll
+     FROM effective_aliases a
+     LEFT JOIN inbound_rules r ON r.target=a.address AND r.enabled=1
+     WHERE lower(substr(a.address,instr(a.address,'@')+1)) IN (SELECT value FROM json_each(?))
+     GROUP BY a.address ORDER BY a.address`,
   )
     .bind(JSON.stringify(names))
-    .all<Omit<Alias, "secret"> & { hasPassword: number }>()
+    .all<Omit<Alias, "secret"> & { hasPassword: number; ruleCount: number; catchAll: number }>()
   return results
 }
 

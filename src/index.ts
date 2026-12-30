@@ -173,6 +173,7 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
           sendSmtp: row.send_smtp === 1,
           hasPassword: !!row.hasPassword,
           expiresAt: row.expires_at ?? undefined,
+          ruleUsage: row.ruleCount ? { count: row.ruleCount, catchAll: !!row.catchAll } : undefined,
         })),
     })
   }

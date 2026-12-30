@@ -208,6 +208,10 @@ console.log(JSON.stringify(migrationPlan(report, "route53", "ses"), null, 2))
 
 ## Inbound rules
 
+Before changing an alias, check its `ruleUsage` in `ownmx_admin state`. For example, `{"count":3,"catchAll":true}` means three enabled rules use that alias, including the catch-all. The field is absent when no enabled rule points to the alias. Changing the inbox reroutes matching mail. Pausing the target or letting it expire rejects matching mail without trying another rule.
+
+Run `node scripts/doctor.mjs example.com` to flag rules with a paused or expired target or a deadline within seven days. To review the patterns privately, run `ownmx_admin rules example.com`.
+
 For a domain with an existing target alias, use the following commands to create a rule and preview it. Preview sends no email and does not check Cloudflare routing or inbox verification.
 
 ```sh

@@ -210,7 +210,6 @@ function render(continuation) {
     activityAlias,
     byAddress,
     api,
-    render,
     load,
     guideFor,
     openSenderGuide,

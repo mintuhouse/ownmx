@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { aliasAddress, expiryChange, randomAliasName } from "../public/flow.js"
+import {
+  aliasAddress,
+  expiryChange,
+  expiryLabel,
+  expiresSoon,
+  randomAliasName,
+  ruleUsageLabel,
+} from "../public/flow.js"
 import { issueCli } from "../src/cloudflare-auth.ts"
 import { lookup } from "../src/core.ts"
 import worker from "../src/index.ts"
@@ -61,6 +68,26 @@ test("the editor generates a valid name and distinguishes keeping a deadline fro
   assert.deepEqual(expiryChange(null), {})
   assert.deepEqual(expiryChange("never"), { expiresAt: null })
   assert.deepEqual(expiryChange("7", 1999), { expiresAt: 604801 })
+})
+
+test("expiry warnings include the next seven days and identify catch-all targets", () => {
+  const now = 1800000000000
+  const due = { ...alias, ...expiryChange("7", now), ruleUsage: { count: 2, catchAll: true } }
+  assert.equal(expiresSoon(due, now), true)
+  assert.equal(expiresSoon(due, now - 1), false)
+  assert.equal(expiresSoon(due, due.expiresAt * 1000), false)
+  assert.equal(expiresSoon({ ...due, enabled: false }, now), false)
+  assert.equal(expiresSoon(alias, now), false)
+  assert.match(expiryLabel(due, now), /^Expires /)
+  assert.match(expiryLabel(due, due.expiresAt * 1000), /^Expired /)
+  assert.equal(expiryLabel(alias), "")
+  assert.match(ruleUsageLabel(due), /2 enabled rules, including the catch-all/)
+  assert.equal(ruleUsageLabel({ ruleUsage: { count: 1, catchAll: true } }), "Used by the catch-all")
+  assert.equal(
+    ruleUsageLabel({ ruleUsage: { count: 1, catchAll: false } }),
+    "Used by 1 enabled rule",
+  )
+  assert.equal(ruleUsageLabel(alias), "")
 })
 
 test("invalid deadlines fail closed and unrelated edits preserve deadlines", async (t) => {

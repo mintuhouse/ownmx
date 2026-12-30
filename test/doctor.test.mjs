@@ -159,6 +159,41 @@ test("doctor reports aggregate routing and event activity with strict request bo
   }
 })
 
+test("rule target warnings count enabled rules separately from actual delivery failures", async (t) => {
+  const now = 1800000000
+  t.mock.method(Date, "now", () => now * 1000)
+  const aliases = [
+    { address: privateAlias, enabled: false, ruleUsage: { count: 2, catchAll: true } },
+    { address: "old@" + domain, enabled: false, expiresAt: now, ruleUsage: { count: 1 } },
+    { address: "soon@" + domain, enabled: true, expiresAt: now + 604800, ruleUsage: { count: 1 } },
+    { address: "later@" + domain, enabled: true, expiresAt: now + 604801, ruleUsage: { count: 4 } },
+    { ...state.aliases[1], enabled: false, ruleUsage: { count: 5 } },
+  ]
+  const config = setup({ "/api/state": { ...state, aliases } })
+  const checks = await doctor([domain], config)
+  const warnings = checks.filter((row) => row.check === "Rule targets")
+  assert.deepEqual(
+    warnings.map((row) => row.status),
+    ["next", "next"],
+  )
+  assert.match(warnings[0].message, /3 enabled rules.*paused or expired.*catch-all/)
+  assert.match(warnings[1].message, /1 enabled rule .*within 7 days/)
+  assert.doesNotMatch(warnings[1].message, /catch-all/)
+  assert.match(JSON.stringify(checks), /Mail failures 0/)
+  assert.doesNotMatch(JSON.stringify(checks), /@|personal|sensitive/)
+  assert.equal(config.calls.length, 5)
+})
+
+test("healthy targets and ordinary aliases need no rule review", async () => {
+  const aliases = [
+    { ...state.aliases[0], enabled: false },
+    { ...state.aliases[1], ruleUsage: { count: 1, catchAll: true } },
+    { address: "unused@" + domain, enabled: false, ruleUsage: { count: 0 } },
+  ]
+  const checks = await doctor([], setup({ "/api/state": { ...state, aliases } }))
+  assert.ok(!checks.some((row) => row.check === "Rule targets"))
+})
+
 test("missing aliases and disabled MCP produce separate onboarding steps", async () => {
   const config = setup({
     "/api/state": { ...state, aliases: [], setup: { webhooks: "off" } },

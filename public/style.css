@@ -1063,6 +1063,12 @@ dt {
 .rule-line code {
   font-weight: 600;
 }
+.rule-line [data-address] {
+  display: inline;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .rule-order {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
