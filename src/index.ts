@@ -87,7 +87,8 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
     if (!session) return error("Sign in with Cloudflare to list verified inboxes.", 403)
     return cloudflareInboxes(request, env, session.token, session.scopes)
   }
-  if (pathname === "/api/rules" || pathname === "/api/resolve") return rulesApi(request, env)
+  if (pathname === "/api/rules" || pathname === "/api/routes" || pathname === "/api/resolve")
+    return rulesApi(request, env)
   if (pathname === "/api/dns") {
     if (method !== "GET") return error("Use GET.", 405)
     const domain = searchParams.get("domain")?.toLowerCase()

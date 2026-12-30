@@ -40,7 +40,7 @@ A successful check cannot prove the export contains every row, that stored crede
 
 ## Export forwarding settings
 
-If the check passes, you can also write a private inventory for a move or manual comparison.
+For a running installation, [download one domain’s plan](headless.md#check-a-routing-plan) from the dashboard or CLI. To export all settings for forwarding from a restored copy, use the command below after the check passes.
 
 ```sh
 node scripts/recovery.mjs "$backup_dir/restored.sqlite" --routes "$backup_dir/routes.json"

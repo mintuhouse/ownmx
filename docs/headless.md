@@ -19,7 +19,17 @@ Keep the addresses that must work in a small test file. For example, if you add 
 node scripts/check-routes.mjs examples/routes.json examples/cases.json
 ```
 
-Use the [fictional plan](https://github.com/mintuhouse/ownmx/blob/main/examples/routes.json) or a private copy of a [forwarding export](recovery.md#export-forwarding-settings). Edit the plan, then run the same cases again. OwnMX applies the plan to in-memory SQLite and checks each recipient with the Worker’s routing code. It never contacts a provider or changes either file.
+For your own domain, go to **Rules → Test multiple addresses offline → Download routes.json**. Or use an [admin CLI session](#admin-client) to write a new file in a private directory.
+
+```sh
+umask 077
+plan_dir="$(mktemp -d "$HOME/ownmx-plan.XXXXXXXX")" || exit 1
+node scripts/admin.mjs export-routes example.org "$plan_dir/routes.json"
+```
+
+This read-only request downloads one managed domain’s aliases, forwarding inboxes, expiry dates and rules in evaluation order. Leave this file out of Git. The CLI refuses to overwrite an existing file and prints counts only. It skips empty domains. You can also use the [fictional plan](https://github.com/mintuhouse/ownmx/blob/main/examples/routes.json) or an [export from a restored backup](recovery.md#export-forwarding-settings).
+
+Make a private copy of the plan. Edit the plan, then run the same cases again. OwnMX applies the plan to in-memory SQLite and checks each recipient with the Worker’s routing code. It never contacts a provider or changes either file.
 
 ```json
 [
@@ -103,20 +113,21 @@ ownmx_admin create <<'JSON'
 JSON
 ```
 
-| Command                                | HTTPS request                | Notes                                                                                                                                    |
-| -------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `state`                                | GET /api/state               | Domain and alias settings without passwords. List inbound rules separately                                                               |
-| `create`                               | POST /api/aliases            | Creates one alias. A duplicate returns 409                                                                                               |
-| `update`                               | PUT /api/aliases             | Replaces the alias settings. Disabling or changing provider clears its SMTP password                                                     |
-| `permissions`                          | PATCH /api/aliases           | Send only `address`, `sendApi` and `sendSmtp`. The route and enabled status stay unchanged                                               |
-| `status`                               | PATCH /api/aliases           | Supply `{"address":"hello@example.com","enabled":false}` to pause. Set true to reactivate. Destinations and provider stay unchanged.     |
-| `delete`                               | DELETE /api/aliases          | Supply `{"address":"hello@example.com"}`                                                                                                 |
-| `rotate-password` or `revoke-password` | POST or DELETE /api/password | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
-| `send`                                 | POST /api/send               | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
-| `events`                               | GET /api/events              | Metadata only. Supports filters, paging and checkpoints                                                                                  |
-| `grants`                               | GET /api/mcp/grants          | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
-| `grant`                                | POST /api/mcp/grants         | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
-| `revoke`                               | DELETE /api/mcp/grants       | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
+| Command                                | HTTPS request                      | Notes                                                                                                                                    |
+| -------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`                                | GET /api/state                     | Domain and alias settings without passwords. List inbound rules separately                                                               |
+| `export-routes example.org FILE`       | GET /api/routes?domain=example.org | Writes a [private routing plan](#check-a-routing-plan) to a new file                                                                     |
+| `create`                               | POST /api/aliases                  | Creates one alias. A duplicate returns 409                                                                                               |
+| `update`                               | PUT /api/aliases                   | Replaces the alias settings. Disabling or changing provider clears its SMTP password                                                     |
+| `permissions`                          | PATCH /api/aliases                 | Send only `address`, `sendApi` and `sendSmtp`. The route and enabled status stay unchanged                                               |
+| `status`                               | PATCH /api/aliases                 | Supply `{"address":"hello@example.com","enabled":false}` to pause. Set true to reactivate. Destinations and provider stay unchanged.     |
+| `delete`                               | DELETE /api/aliases                | Supply `{"address":"hello@example.com"}`                                                                                                 |
+| `rotate-password` or `revoke-password` | POST or DELETE /api/password       | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
+| `send`                                 | POST /api/send                     | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
+| `events`                               | GET /api/events                    | Metadata only. Supports filters, paging and checkpoints                                                                                  |
+| `grants`                               | GET /api/mcp/grants                | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
+| `grant`                                | POST /api/mcp/grants               | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
+| `revoke`                               | DELETE /api/mcp/grants             | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
 
 Each HTTP call uses `Authorization: Bearer <OWNMX_SESSION>`. Write requests require `Content-Type: application/json`. Only the CLI session can manage grants at `/api/mcp/grants`. Cloudflare domain discovery, connection and route controls require a browser session. When restricting access at the edge, keep sign-in and its callback reachable for the owner, plus discovery, OAuth and MCP for [ChatGPT](chatgpt.md).
 

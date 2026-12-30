@@ -87,6 +87,63 @@ async function deletionPreview(env: Env, address: string) {
   return json({ before, after, removedRules, requiresDisconnect: !!linked })
 }
 
+// A single statement keeps the alias list and pattern targets on the same
+// SQLite snapshot. Select only forwarding fields, even for send-enabled aliases.
+async function exportRoutes(env: Env, domain: string) {
+  type ExportRow =
+    | (Pick<Alias, "address" | "destinations" | "enabled" | "expires_at"> & { kind: null })
+    | Rule
+  const { results } = await env.DB.prepare(`SELECT * FROM (
+   SELECT address,destinations,enabled,expires_at,
+          NULL AS kind,NULL AS pattern,NULL AS target,NULL AS priority,NULL AS id
+   FROM effective_aliases WHERE lower(substr(address,instr(address,'@')+1))=?
+   UNION ALL
+   SELECT NULL,NULL,enabled,NULL,kind,pattern,target,priority,id
+   FROM inbound_rules WHERE domain=?
+ ) ORDER BY address IS NULL,address,kind='catchall',priority,id LIMIT 1051`)
+    .bind(domain, domain)
+    .all<ExportRow>()
+  const aliases = []
+  const rules = []
+  for (const row of results) {
+    if (row.kind === null) {
+      const destinations = readDestinations(row)
+      // A single-domain file cannot represent a loop through another managed domain.
+      if (destinations.some((to) => managed(env, to)))
+        return error("Check forwarding destinations on managed domains before exporting.", 409)
+      aliases.push({
+        address: row.address,
+        destinations,
+        enabled: !!row.enabled,
+        expiresAt: row.expires_at,
+      })
+    } else {
+      rules.push({
+        domain,
+        kind: row.kind,
+        pattern: row.pattern,
+        target: row.target,
+        priority: row.priority,
+        enabled: !!row.enabled,
+      })
+    }
+  }
+  // The offline checker caps plans at 1,000 aliases. Never silently truncate.
+  if (aliases.length > 1000 || rules.length > 50)
+    return error("Too many routes for offline checks. Use a private database backup.", 413)
+  const body = JSON.stringify({ version: 1, aliases, rules }, null, 2) + "\n"
+  if (new TextEncoder().encode(body).length > 2097152)
+    return error("The plan exceeds 2 MiB. Use a private database backup.", 413)
+  return new Response(body, {
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "application/json",
+      "Content-Disposition": 'attachment; filename="routes.json"',
+      "X-Content-Type-Options": "nosniff",
+    },
+  })
+}
+
 export async function rulesApi(request: Request, env: Env): Promise<Response> {
   const { pathname, searchParams } = new URL(request.url)
   const method = request.method
@@ -99,11 +156,14 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
     if (deleting) return deletionPreview(env, address.toLowerCase())
     return json(await previewRecipient(env, address))
   }
-  if (pathname !== "/api/rules") return error("Not found.", 404)
+  const exporting = pathname === "/api/routes"
+  if (!exporting && pathname !== "/api/rules") return error("Not found.", 404)
+  if (exporting && method !== "GET") return error("Use GET.", 405)
   if (method === "GET") {
     const domain = searchParams.get("domain")?.toLowerCase()
     if (searchParams.size !== 1 || !domain || !domains(env).includes(domain))
       return error("Select one managed domain.")
+    if (exporting) return exportRoutes(env, domain)
     const rules = await list(env, domain)
     return json({
       rules: rules.map(({ id, kind, pattern, target, priority, enabled }) => ({

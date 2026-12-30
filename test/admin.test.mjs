@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 import { adminTarget } from "../scripts/admin.mjs"
 
 test("headless preview and DMARC reads use a single encoded argument and never delete", () => {
@@ -26,4 +31,110 @@ test("headless preview and DMARC reads use a single encoded argument and never d
   assert.equal(adminTarget("delete", [address]), null)
   assert.deepEqual(adminTarget("delete", []), { method: "DELETE", path: "aliases" })
   assert.deepEqual(adminTarget("events", ["limit=10"]), { method: "GET", path: "events" })
+})
+
+const domain = "example.org"
+const alias = {
+  address: "private@example.org",
+  destinations: ["owner@inbox.example"],
+  enabled: true,
+  expiresAt: null,
+}
+const rule = {
+  domain,
+  kind: "catchall",
+  pattern: "*",
+  target: alias.address,
+  priority: 1,
+  enabled: true,
+}
+const routes = { version: 1, aliases: [alias], rules: [rule] }
+
+// Replace fetch before loading the CLI. Fail the subprocess on unexpected requests.
+function exporter(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "ownmx-private-"))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL("../scripts/admin.mjs", import.meta.url))
+  const file = join(cwd, "sensitive-path.json")
+  const mock = `import { readFileSync } from "node:fs"
+    globalThis.fetch = async (url, options) => {
+      if (process.env.STATUS === "0" || String(url) !== "https://worker.example/api/routes?domain=example.org"
+        || options.method !== "GET" || options.redirect !== "error"
+        || options.headers.Authorization !== "Bearer " + process.env.OWNMX_SESSION) process.exit(97)
+      return new Response(readFileSync("fixture"), { status: Number(process.env.STATUS) })
+    }`
+  function run(data, status = 200, args = [domain, file]) {
+    writeFileSync(join(cwd, "fixture"), JSON.stringify(data))
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(mock),
+        script,
+        "export-routes",
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          OWNMX_ORIGIN: "https://worker.example",
+          OWNMX_SESSION: "ownmx_cli_" + "a".repeat(32),
+          STATUS: String(status),
+        },
+      },
+    )
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /private@|inbox\.example|sensitive-path|ownmx_cli_|provider-detail/,
+    )
+    return result
+  }
+  return { file, run }
+}
+
+test("export-routes saves just forwarding fields to a new private file and prints counts", (t) => {
+  const { run, file } = exporter(t)
+  const result = run({
+    ...routes,
+    aliases: [{ ...alias, secret: "provider-detail" }],
+    rules: [{ ...rule, id: 42 }],
+    extra: true,
+  })
+  assert.equal(result.status, 0)
+  assert.deepEqual(JSON.parse(result.stdout), { aliases: 1, rules: 1 })
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), routes)
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600)
+  assert.equal(run({}, 0).status, 1)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), routes)
+})
+
+test("export-routes checks arguments before fetch and keeps failure details private", (t) => {
+  const { run, file } = exporter(t)
+  for (const args of [[domain], [domain, "-"], [alias.address, file], [domain, file, "extra"]])
+    assert.equal(run({}, 0, args).status, 1)
+  const empty = run({ version: 1, aliases: [], rules: [] })
+  assert.equal(empty.status, 1)
+  assert.match(empty.stderr, /No aliases/)
+  assert.equal(run({ error: "provider-detail" }, 403).status, 1)
+  assert.match(run({ error: "provider-detail" }, 409).stderr, /Check forwarding destinations/)
+  assert.equal(
+    run({ ...routes, aliases: [{ ...alias, address: "hello@other.example" }] }).status,
+    1,
+  )
+  assert.equal(run({ ...routes, rules: [{ ...rule, domain: "other.example" }] }).status, 1)
+  assert.equal(
+    run({ ...routes, aliases: [{ ...alias, destinations: [{ secret: "provider-detail" }] }] })
+      .status,
+    1,
+  )
+  assert.equal(run({ ...routes, rules: [{ ...rule, priority: null }] }).status, 1)
+  assert.equal(run({ ...routes, rules: Array.from({ length: 51 }, () => rule) }).status, 1)
+  assert.equal(run({ ...routes, aliases: Array.from({ length: 1001 }, () => alias) }).status, 1)
+  const full = { ...alias, destinations: Array(10).fill("a".repeat(195)) }
+  const large = { ...routes, aliases: Array.from({ length: 1000 }, () => full) }
+  assert.ok(JSON.stringify(large).length < 2 * 1024 * 1024)
+  assert.ok(JSON.stringify(large, null, 2).length > 2 * 1024 * 1024)
+  assert.equal(run(large).status, 1)
+  assert.equal(existsSync(file), false)
 })

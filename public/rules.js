@@ -171,7 +171,17 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
     <button>Preview</button>
     <output aria-live="polite"></output>
   </form>
-  <p class="tip">Checks saved rules and exact aliases in OwnMX. No email is sent. Test real delivery separately.</p>`
+  <p class="tip">Checks saved rules and exact aliases in OwnMX. No email is sent. Test real delivery separately.</p>
+    ${
+      hasAliases
+        ? `<details class="table migration">
+      <summary>Test multiple addresses offline</summary>
+      <p>Download the aliases, forwarding inboxes and rules for <strong>${esc(domain)}</strong>. Keep this file private. It excludes passwords, provider settings and DMARC reports.</p>
+      <div class="links"><a class="link" href="/api/routes?domain=${encodeURIComponent(domain)}">Download routes.json</a>
+      <a href="https://mintuhouse.github.io/ownmx/headless.html#check-a-routing-plan" target="_blank" rel="noreferrer">Run the offline check ↗</a></div>
+    </details>`
+        : ""
+    }`
   previewRule($("#rule-preview"))
   const check = $("#check-catchall")
   check?.addEventListener("click", async () => {
