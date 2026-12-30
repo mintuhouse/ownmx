@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { aliasesApi } from "../src/aliases.ts"
 import { issueCli } from "../src/cloudflare-auth.ts"
+import { withDomains } from "../src/cloudflare-domains.ts"
+import { lookup, readDestinations } from "../src/core.ts"
 import worker from "../src/index.ts"
 import { configureCloudflare } from "./support/session.mjs"
 import { database } from "./support/sqlite.mjs"
@@ -31,4 +34,35 @@ test("alias, password and submission handlers share the admin and body checks", 
       assert.equal((await post('{"address":"owner@outside.example"}')).status, 400)
     }),
   )
+})
+
+test("stale alias writes recheck mixed-case destination domains for the current account", async (t) => {
+  const env = { DB: database(), DOMAINS: "example.org", CF_ACCOUNT_ID: "a".repeat(32) }
+  t.after(() => env.DB.close())
+  // Another request connects a domain after this request resolved its domain list.
+  const stale = await withDomains(env)
+  await env.DB.prepare(
+    "INSERT INTO connected_domains(account_id, domain) VALUES (?, 'example.net'), (?, 'other.example')",
+  )
+    .bind(env.CF_ACCOUNT_ID, "b".repeat(32))
+    .run()
+  const save = (method, address, destinations) =>
+    aliasesApi(
+      new Request("https://admin.example.org/api/aliases", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address, destinations, enabled: true, provider: null }),
+      }),
+      "/api/aliases",
+      stale,
+    )
+
+  const address = "hello@example.org"
+  const external = ["Owner@Mail.Example.Net", "Backup@Other.Example"]
+  assert.equal((await save("POST", address, external)).status, 201)
+  const conflict = [...external, "Owner@EXAMPLE.Net"]
+  assert.equal((await save("POST", "new@example.org", conflict)).status, 409)
+  assert.equal(await lookup(env, "new@example.org"), null)
+  assert.equal((await save("PUT", address, conflict)).status, 409)
+  assert.deepEqual(readDestinations(await lookup(env, address)), external)
 })

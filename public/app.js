@@ -221,7 +221,8 @@ function render(continuation) {
 }
 
 function edit(alias) {
-  editor(alias, { api, domain, state, change })
+  // A domain review can link to a forwarding alias on another managed domain.
+  editor(alias, { api, domain: alias ? alias.address.split("@")[1] : domain, state, change })
 }
 
 async function openDomain(name, report) {

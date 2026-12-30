@@ -318,13 +318,29 @@ export function dnsOverview(report) {
   return { label: "Existing", detail, incomplete }
 }
 
+// A paused alias can be resumed, so its destinations still block connection.
+// Group by exact domain, counting an alias only once per destination domain.
+export function forwardingUse(aliases) {
+  const uses = new Map()
+  for (const alias of aliases) {
+    for (const inbox of alias.destinations) {
+      const domain = inbox.split("@")[1]?.toLowerCase()
+      if (!domain) continue
+      if (!uses.has(domain)) uses.set(domain, new Set())
+      uses.get(domain).add(alias.address)
+    }
+  }
+  return uses
+}
+
 // Only discovered, active zones need discovery checks. Managed names use Setup.
-export function scanSelection(zones, results, query, filter) {
+export function scanSelection(zones, results, query, filter, uses) {
   const term = query.trim().toLowerCase()
   const visible = zones.filter(({ domain, managed, status }) => {
     if (!domain.includes(term)) return false
     if (!filter) return true
     if (managed || status !== "active") return false
+    if (filter === "Conflict" && uses?.has(domain)) return true
     const result = results.get(domain)
     if (filter === "Incomplete") return result?.incomplete
     return (result?.label ?? "Unchecked") === filter

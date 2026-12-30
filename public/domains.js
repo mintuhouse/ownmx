@@ -1,6 +1,6 @@
 import { $, dialog, esc, btn, icon, modal, notify, badge, preview } from "./ui.js"
 import { dnsIntro, dnsResults } from "./providers.js"
-import { dnsOverview, scanDns, scanSelection } from "./setup.js"
+import { dnsOverview, forwardingUse, scanDns, scanSelection } from "./setup.js"
 import { aliasAddress, aliasName, domainCatalog } from "./flow.js"
 export const mailAccess = (state) => preview || state.setup?.mailAccess
 export const mailLabels = {
@@ -74,6 +74,20 @@ function scanLabel(result) {
   return result.label === "Conflict" ? "Conflict · Incomplete" : "Incomplete"
 }
 
+function forwardingWarning(addresses, setups) {
+  if (!addresses) return ""
+  const managed = setups?.some((setup) => addresses.has(setup.address))
+  return `<p>${badge("Conflict")} This domain is a forwarding destination. To prevent loops, OwnMX can’t connect it yet.</p>
+    <p>For each alias below, move forwarding to a verified inbox outside your managed domains. Pausing keeps the current destinations.</p>
+    ${managed ? "<p>Keep a record of the original inbox for any alias created by automatic setup. To disconnect that setup later, you’ll need to restore its original settings.</p>" : ""}
+    <div class="links">${[...addresses]
+      .map(
+        (address) =>
+          `<button type="button" class="link" data-do="edit" data-address="${esc(address)}">Edit ${esc(address)}</button>`,
+      )
+      .join("")}</div>`
+}
+
 export function domainList(content, { state, api, load, mailSetup, openDomain, updateMail }) {
   content.innerHTML = `<div class="tools"><label class="search">${icon("search")}<input type="search" placeholder="Find a domain…" aria-label="Find a domain"></label>
     <select id="zone-status" aria-label="Filter by mail records" hidden>
@@ -92,6 +106,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
   const refresh = $("#refresh-zones")
   const status = content.querySelector('[role="status"]')
   const list = $("#zones")
+  const uses = forwardingUse(state.aliases)
   const counts = new Map()
   for (const alias of state.aliases) {
     const name = alias.address.split("@")[1]
@@ -99,12 +114,13 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
   }
   let zones = domainCatalog(state.domains)
   let batch
-  const selection = () => scanSelection(zones, results, search.value, filter.value)
+  const selection = () => scanSelection(zones, results, search.value, filter.value, uses)
   function draw() {
     if (batch) status.textContent = "Scan stopped. Completed checks are still visible."
     batch = null
     const { visible, pending } = selection()
-    filter.hidden = !results.size
+    filter.hidden =
+      !results.size && !zones.some((z) => !z.managed && z.status === "active" && uses.has(z.domain))
     scan.hidden = !pending.length
     scan.textContent = "Scan DNS (" + pending.length + ")"
     scan.title = "Check public mail records for up to 10 unconnected domains in this list"
@@ -128,7 +144,8 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
               : "Cloudflare" + note
           return `<div class="line zone">
         <div class="zone-name">${icon("globe", 20)}
-          <div><strong>${esc(z.domain)}</strong><small>${esc(label)}</small></div>
+          <div><strong>${esc(z.domain)}</strong><small>${esc(label)}</small>
+            ${!z.managed && uses.has(z.domain) ? `<small>${badge("Conflict")} Forwarding destination</small>` : ""}</div>
         </div>
         ${setup ? mailControls(setup, state) : ""}
         ${!setup && imported && state.dmarcDomains?.includes(z.domain) ? reportLink(z.domain) : ""}
@@ -250,6 +267,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
     modal("Review " + esc(name), '<p role="status">Checking public mail records…</p>')
     const pending = dialog.querySelector('[role="status"]')
     const retry = '<button type="button" id="retry-dns" class="primary">Retry DNS</button>'
+    const warning = forwardingWarning(uses.get(name), state.mailSetups)
     try {
       const report = await lookup(name)
       if (!pending.isConnected || !dialog.open) return
@@ -260,6 +278,11 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
       const { label, incomplete } = overview
       const records = `${dnsIntro(report)}${incomplete ? retry : ""}
       <details class="migration"><summary>View DNS records · read-only</summary>${dnsResults(report, "cloudflare")}</details>`
+      if (warning) {
+        modal("Review " + esc(name), warning + records)
+        dialog.querySelector("#retry-dns")?.addEventListener("click", () => reviewDomain(name))
+        return
+      }
       let help = ""
       let manualSecondary = incomplete
       if (!manual && label === "Empty") {
@@ -300,7 +323,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
       if (!pending.isConnected || !dialog.open) return
       results.set(name, dnsOverview(null))
       draw()
-      modal("Review " + esc(name), `<p role="status">${esc(error.message)}</p>${retry}`)
+      modal("Review " + esc(name), `${warning}<p role="status">${esc(error.message)}</p>${retry}`)
     }
     dialog.querySelector("#retry-dns")?.addEventListener("click", () => reviewDomain(name, manual))
   }

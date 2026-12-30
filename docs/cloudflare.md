@@ -54,6 +54,8 @@ In **Domains**, search to narrow the list, then choose **Scan DNS**. Each click 
 
 Filter by **No mail records found** to see where all six public checks came back empty. Other selectors, senders and subdomains may still exist. **Incomplete** includes failed lookups, even on a domain with a known **Conflict**. Choose **Review DNS** for a fresh check of that domain before deciding what to do.
 
+**Conflict → Forwarding destination** means an existing OwnMX alias forwards to an inbox on that exact domain. A domain can have this label even when the DNS check finds no mail records. Choose **Review DNS** to see the affected aliases. Edit each one to use a verified inbox outside your managed domains, then return to **Domains**. Paused aliases still count. If automatic setup created the alias, keep its original settings for disconnect. OwnMX checks again when you connect the domain.
+
 ### Activate email on an unused domain
 
 1. Verify a destination inbox with Cloudflare first. In **Domains → Review DNS**, choose a new active zone that uses full Cloudflare DNS. If OwnMX sees no public email records, grant the optional setup permissions. Existing mail stays on the manual path. If a lookup fails, choose **Retry DNS** to repeat the read-only check. This leaves the zone and domain selection unchanged.

@@ -5,6 +5,7 @@ import {
   dnsHosts,
   dnsOverview,
   dnsSummary,
+  forwardingUse,
   guide,
   guideSelection,
   scanDns,
@@ -37,6 +38,35 @@ test("only six known absences show an empty DNS overview", () => {
   const sending = dnsOverview({ ...empty, dkim: "published" })
   assert.equal(sending.label, "Existing")
   assert.match(sending.detail, /other mail records exist/)
+})
+
+test("forwarding conflicts include paused aliases and stay separate from DNS results", () => {
+  const active = "sales@example.org"
+  const paused = "billing@example.org"
+  const uses = forwardingUse([
+    {
+      address: active,
+      enabled: true,
+      destinations: ["A@EXAMPLE.net", "b@example.net", "c@mail.example.net"],
+    },
+    { address: paused, enabled: false, destinations: ["d@example.net"] },
+  ])
+  assert.deepEqual([...uses.get("example.net")], [active, paused])
+  assert.deepEqual([...uses.get("mail.example.net")], [active])
+  const zones = ["example.net", "sub.example.net", "other.example"].map((name) => ({
+    domain: name,
+    managed: false,
+    status: "active",
+  }))
+  const results = new Map()
+  const select = (filter) => scanSelection(zones, results, "", filter, uses)
+  assert.deepEqual(select("Conflict"), { visible: [zones[0]], pending: ["example.net"] })
+  results.set("example.net", dnsOverview(empty))
+  results.set("other.example", dnsOverview({ ...empty, mx: "mixed" }))
+  assert.deepEqual(select("Conflict"), { visible: [zones[0], zones[2]], pending: [] })
+  assert.deepEqual(select("Empty").visible, [zones[0]])
+  assert.deepEqual(select("Unchecked").visible, [zones[1]])
+  assert.equal(forwardingUse([]).size, 0)
 })
 
 test("DNS scans use only the next ten visible, active, unconnected and unchecked domains", () => {
