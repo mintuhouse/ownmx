@@ -1,8 +1,35 @@
 import { lstatSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
-import { validDomain } from "../src/address.ts"
+import { validAddress, validDomain } from "../src/address.ts"
 import { isObject, isStringList, readText } from "../src/json.ts"
 import { mcpScope } from "../src/oauth.ts"
+import { watchForward } from "./watch-forward.mjs"
+
+export async function readWorker(fetcher, url, token) {
+  try {
+    const response = await fetcher(url, {
+      method: "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: token ? { Authorization: "Bearer " + token } : {},
+    })
+    if (response.status === 503 && url.endsWith("/api/state")) {
+      const body = JSON.parse((await readText(response, 2048)) ?? "{}")
+      if (body?.setup === "owner" || body?.setup === "client")
+        return { status: 503, setup: body.setup }
+      return { status: 503 }
+    }
+    if (!response.ok || (!token && url.endsWith("/api/state"))) {
+      await response.body?.cancel()
+      return { status: response.status }
+    }
+    const body = JSON.parse((await readText(response, 1048576)) ?? "")
+    return { status: 200, data: isObject(body) ? body : null }
+  } catch {
+    // Errors and untrusted response bodies can contain addresses and tokens.
+    return { status: 0 }
+  }
+}
 
 export function advertisesReadOnly(metadata) {
   const scopes = metadata?.scopes_supported
@@ -54,6 +81,8 @@ export function sessionHelp(origin) {
 }
 
 export function adminTarget(command, args) {
+  if (command === "watch-forward")
+    return args.length === 1 && validAddress(args[0]) ? { watch: args[0].toLowerCase() } : null
   const target = commands.get(command)
   if (!target) return null
   const [method, path, param] = target
@@ -141,6 +170,7 @@ async function main() {
       "Provide JSON on stdin for changes. Use events key=value, dns|rules|dmarc example.com or resolve|preview-delete user@example.com.",
     )
     console.error("Use export-routes example.org NEW_FILE to save a private forwarding inventory.")
+    console.error("Use watch-forward hello@example.org to wait for a fresh forward.")
     process.exitCode = command === "--help" ? 0 : 1
     return
   }
@@ -157,6 +187,25 @@ async function main() {
     ? "Approve a fresh CLI session and set OWNMX_SESSION."
     : sessionHelp(origin)
   if (!token) throw new Error(signIn)
+  if (target.watch) {
+    const read = async (path) => {
+      const { status, data } = await readWorker(fetch, origin + "/api/" + path, token)
+      if (status === 401) throw new Error(signIn)
+      if (!status) throw new Error("Could not read forwarding activity. Check OWNMX_ORIGIN.")
+      if (status !== 200) throw new Error("Check the alias and domain (HTTP " + status + ").")
+      if (!data) throw new Error("Unexpected Worker response. Check OWNMX_ORIGIN.")
+      return data
+    }
+    const result = await watchForward(target.watch, read, (subject) => {
+      console.error(
+        "Send from a different inbox to the alias now. Look for this subject in each destination.",
+      )
+      console.error(subject)
+    })
+    console.log(JSON.stringify(result))
+    if (result.kind !== "observed") process.exitCode = 1
+    return
+  }
   if (exporting) {
     try {
       if (

@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { createHmac, randomBytes } from "node:crypto"
 import test from "node:test"
 import worker from "../src/index.ts"
+import { record } from "../src/journal.ts"
 import { database } from "./support/sqlite.mjs"
 
 const origin = "https://route.example.org"
@@ -359,6 +360,39 @@ test("event checkpoints tolerate concurrent inserts, filter by domain and expire
   assert.equal(await env.DB.prepare("SELECT seq FROM route_events").first(), null)
   await request("/api/aliases", "POST", alias)
   assert.equal((await page("?after=" + newest.checkpoint)).events.length, 1)
+})
+
+test("filtered checkpoints advance through managed events without skipping pending matches", async (t) => {
+  const { request, env } = await setup(t)
+  env.DOMAINS = "example.org,other.example,removed.example"
+  const page = async (query) => (await request("/api/events?" + query)).json()
+  await record(env, undefined, address, "forward", 0, 1)
+  await record(env, undefined, "a@other.example", "forward", 1)
+  await record(env, undefined, address, "submit", 0, 1)
+  await record(env, undefined, "b@other.example", "forward", 1)
+  await record(env, undefined, "c@removed.example", "forward", 1)
+  env.DOMAINS = "example.org,other.example"
+  const empty = { events: [], nextCursor: null, checkpoint: "4" }
+  const start = await page("name=mail.submitted")
+  assert.deepEqual(start, empty)
+  await Promise.all(
+    ["name=mail.failed", "alias=" + address, "domain=example.org"].map(async (filter) => {
+      const first = await page(filter + "&after=0&limit=1")
+      assert.equal(first.events[0].data.action, "forward")
+      assert.equal(first.checkpoint, "1")
+      assert.equal(first.nextCursor, "1")
+      const last = await page(filter + "&after=" + first.checkpoint + "&limit=1")
+      assert.equal(last.events[0].data.action, "submit")
+      assert.equal(last.nextCursor, null)
+      assert.equal(last.checkpoint, "4")
+      assert.deepEqual(await page(filter + "&after=3"), empty)
+    }),
+  )
+  await record(env, undefined, "b@other.example", "forward", 1)
+  const poll = await page("name=mail.submitted&after=" + start.checkpoint)
+  assert.deepEqual(poll, { ...empty, checkpoint: "6" })
+  await env.DB.prepare("UPDATE route_events SET created_at=unixepoch()-604801 WHERE seq<6").run()
+  assert.deepEqual(await page("name=mail.submitted&after=" + poll.checkpoint), poll)
 })
 
 test("Cloudflare suppression advice stays in the admin response, with no provider details", async (t) => {

@@ -150,14 +150,18 @@ export function routeCheck(alias, events, checks) {
   }
 }
 
-// Start at the latest event for this alias, including when the same route
-// was just reconnected. Subjects stay in this tab and never enter the journal.
+// Start at the current checkpoint, even when this alias has no history.
+// Subjects stay on the client and never enter the journal.
 export async function forwardingTest(api, alias, run) {
   const params = new URLSearchParams({ alias: alias.address, limit: run ? 50 : 1 })
   if (run) params.set("after", run.after)
   const { checkpoint, events, nextCursor, possibleGap } = await api("events?" + params)
   if (!run) {
-    if (typeof checkpoint !== "string" || !/^\d+$/.test(checkpoint))
+    if (
+      typeof checkpoint !== "string" ||
+      !/^(0|[1-9]\d{0,15})$/.test(checkpoint) ||
+      !Number.isSafeInteger(Number(checkpoint))
+    )
       throw new Error("Missing activity checkpoint")
     return {
       after: checkpoint,
@@ -166,15 +170,36 @@ export async function forwardingTest(api, alias, run) {
     }
   }
   if (possibleGap)
-    return { result: hold("Some activity may be missing. Reload Setup to start a new test.") }
+    return {
+      result: hold("Some activity may be missing. Review activity before starting a new test."),
+    }
   if (nextCursor)
     return {
-      result: hold("Over 50 events arrived. Review activity and reload Setup for a new test."),
+      result: hold("Over 50 events arrived. Review activity before starting a new test."),
     }
   if (events.some(({ data }) => changesRouting(data.action)))
     return {
-      result: hold("The alias changed during this test. Reload Setup to check its new settings."),
+      result: hold(
+        "The alias changed during this test. Check its new settings before starting again.",
+      ),
     }
+  for (const { data, timestamp } of events) {
+    if (data.action !== "forward" && data.action !== "blocked_loop") continue
+    const { failed, succeeded } = data
+    if (
+      data.alias !== alias.address ||
+      !Number.isSafeInteger(failed) ||
+      failed < 0 ||
+      !Number.isSafeInteger(succeeded) ||
+      succeeded < 0 ||
+      failed + succeeded < 1 ||
+      failed + succeeded > 10 ||
+      (data.action === "blocked_loop" && !failed) ||
+      typeof timestamp !== "string" ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/.test(timestamp)
+    )
+      throw new Error("Invalid forwarding activity.")
+  }
   // "after" pages run oldest first. Keep the original checkpoint on refresh.
   return { ...run, result: routeCheck(alias, events.toReversed()) }
 }

@@ -85,8 +85,10 @@ function sequence(value: unknown) {
 }
 
 interface EventRow {
-  seq: number
-  payload: string
+  seq: number | null
+  payload: string | null
+  latest: number | null
+  gap: number
 }
 
 // Read newest first for interactive browsing. With "after", return oldest first
@@ -108,19 +110,37 @@ export async function listEvents(env: Env, params: Record<string, unknown>) {
   )
     return null
 
+  // Read the checkpoint and page in one snapshot. A separate latest-sequence
+  // lookup after the page could skip a matching event inserted between reads.
+  const order = ascending ? "ASC" : "DESC"
   const { results } = await env.DB.prepare(
-    `SELECT seq, payload FROM route_events
-       WHERE created_at > unixepoch() - 604800
-         AND seq ${ascending ? ">" : "<"} ?
-         AND substr(json_extract(payload,'$.data.alias'), instr(json_extract(payload,'$.data.alias'),'@')+1)
-           IN (SELECT value FROM json_each(?))
-         AND (? IS NULL OR json_extract(payload,'$.data.alias') = ?)
+    `WITH retained AS NOT MATERIALIZED (
+       SELECT seq, payload, json_extract(payload,'$.data.alias') AS alias
+       FROM route_events WHERE created_at > unixepoch() - 604800
+     ), visible AS NOT MATERIALIZED (
+       SELECT *, substr(alias,instr(alias,'@')+1) AS domain FROM retained
+       WHERE substr(alias,instr(alias,'@')+1) IN (SELECT value FROM json_each(?))
+     ), bounds AS (
+       SELECT MAX(seq) AS latest,
+              NOT EXISTS (SELECT 1 FROM retained WHERE seq IN (?,?)) AS gap
+       FROM visible
+     ), page AS (
+       SELECT seq, payload FROM visible
+       WHERE seq ${ascending ? ">" : "<"} ?
+         AND (? IS NULL OR domain = ?)
+         AND (? IS NULL OR alias = ?)
          AND (? IS NULL OR json_extract(payload,'$.name') = ?)
-       ORDER BY seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
+       ORDER BY seq ${order} LIMIT ?
+     )
+     SELECT seq, payload, latest, gap FROM bounds LEFT JOIN page ON 1 ORDER BY seq ${order}`,
   )
     .bind(
+      JSON.stringify(allowed),
+      anchor,
+      anchor === null ? null : anchor + 1,
       anchor ?? Number.MAX_SAFE_INTEGER,
-      JSON.stringify(domain === undefined ? allowed : [domain.toLowerCase()]),
+      domain?.toLowerCase() ?? null,
+      domain?.toLowerCase() ?? null,
       alias?.toLowerCase() ?? null,
       alias?.toLowerCase() ?? null,
       typeof name === "string" ? name : null,
@@ -128,24 +148,23 @@ export async function listEvents(env: Env, params: Record<string, unknown>) {
       limit + 1,
     )
     .all<EventRow>()
-  // Filters hide intervening events, so never infer loss from the first
-  // matching row. Check the entire retained window only when resuming.
-  const possibleGap =
-    ascending &&
-    anchor !== null &&
-    anchor > 0 &&
-    !(await env.DB.prepare(
-      "SELECT 1 FROM route_events WHERE seq IN (?, ?) AND created_at > unixepoch() - 604800 LIMIT 1",
-    )
-      .bind(anchor, anchor + 1)
-      .first())
-  const page = results.slice(0, limit)
-  const events = page.map((row): unknown => JSON.parse(row.payload))
-  const last = page.at(-1)?.seq
+  // The left join preserves bounds even when no events match the filter.
+  const first = results[0]
+  const events: unknown[] = []
+  for (const { payload } of results.slice(0, limit)) {
+    if (payload !== null) events.push(JSON.parse(payload))
+  }
+  const possibleGap = ascending && anchor !== null && anchor > 0 && first?.gap
+  const next = results.length > limit ? results[limit - 1]?.seq : null
+  // A drained poll can advance past unrelated activity. A partial poll
+  // must resume at the last returned event so it never skips a match.
+  let checkpoint = first?.latest ?? 0
+  if (ascending) checkpoint = Math.max(anchor ?? 0, next ?? checkpoint)
+  else if (cursor !== undefined) checkpoint = first?.seq ?? 0
   return {
     events,
     ...(possibleGap ? { possibleGap: true } : {}),
-    nextCursor: results.length > limit && last !== undefined ? String(last) : null,
-    checkpoint: String((ascending ? last : page[0]?.seq) ?? (ascending ? anchor : 0)),
+    nextCursor: next?.toString() ?? null,
+    checkpoint: String(checkpoint),
   }
 }

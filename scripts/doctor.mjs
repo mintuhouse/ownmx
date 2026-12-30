@@ -1,36 +1,9 @@
 import { validDomain } from "../src/address.ts"
 import { routeCheck } from "../public/flow.js"
-import { isObject, readText } from "../src/json.ts"
-import { advertisesReadOnly, cliSession, sessionHelp } from "./admin.mjs"
+import { advertisesReadOnly, cliSession, readWorker, sessionHelp } from "./admin.mjs"
 import { checkDns } from "./check-dns.mjs"
 
 const usage = "Usage: node scripts/doctor.mjs [domain] [--sending=none|cloudflare|ses] [--json]"
-
-async function get(fetcher, url, token) {
-  try {
-    const response = await fetcher(url, {
-      method: "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-      headers: token ? { Authorization: "Bearer " + token } : {},
-    })
-    if (response.status === 503 && url.endsWith("/api/state")) {
-      const body = JSON.parse((await readText(response, 2048)) ?? "{}")
-      if (body?.setup === "owner" || body?.setup === "client")
-        return { status: 503, setup: body.setup }
-      return { status: 503 }
-    }
-    if (!response.ok || (!token && url.endsWith("/api/state"))) {
-      await response.body?.cancel()
-      return { status: response.status }
-    }
-    const body = JSON.parse((await readText(response, 1048576)) ?? "")
-    return { status: 200, data: isObject(body) ? body : null }
-  } catch {
-    // Errors and untrusted response bodies can contain addresses and tokens.
-    return { status: 0 }
-  }
-}
 
 function routing(add, domain, state, history) {
   const selected = (address) =>
@@ -63,7 +36,7 @@ function routing(add, domain, state, history) {
       add(
         "next",
         "Receiving",
-        `${unverified} enabled rule(s) need a fresh check. Confirm the exact Cloudflare route to this Worker. Test from a different mailbox and check every destination.`,
+        `${unverified} enabled rule(s) need a fresh check. Confirm the exact Cloudflare route to this Worker. Run node scripts/admin.mjs watch-forward with the alias, send from a different mailbox and check every destination.`,
       )
     else add("info", "Receiving", "Forwarding acceptance alone cannot confirm inbox placement.")
   }
@@ -110,8 +83,8 @@ function routing(add, domain, state, history) {
 
 async function discovery(add, origin, fetcher) {
   const [resource, issuer] = await Promise.all([
-    get(fetcher, origin + "/.well-known/oauth-protected-resource/mcp"),
-    get(fetcher, origin + "/.well-known/oauth-authorization-server"),
+    readWorker(fetcher, origin + "/.well-known/oauth-protected-resource/mcp"),
+    readWorker(fetcher, origin + "/.well-known/oauth-authorization-server"),
   ])
   if (resource.status === 404 && issuer.status === 404)
     add(
@@ -242,7 +215,7 @@ export async function doctor(
       "Setup",
       "For a new installation run node scripts/init.mjs --help. For manual setup use wrangler.example.jsonc to configure the D1 binding and Cloudflare sign-in.",
     )
-  const state = origin ? await get(fetcher, origin + "/api/state", token) : {}
+  const state = origin ? await readWorker(fetcher, origin + "/api/state", token) : {}
   if (domain)
     await records(add, domain, dnsCheck, providers(domain, token ? state.data : null, override))
   else add("next", "DNS", "Pass a domain to check DNS and filter routing results.")
@@ -297,8 +270,8 @@ export async function doctor(
   const managed = state.data.domains.length && (!domain || state.data.domains.includes(domain))
   const filter = domain && managed ? "&domain=" + encodeURIComponent(domain) : ""
   const [history, connections] = await Promise.all([
-    get(fetcher, origin + "/api/events?limit=50" + filter, token),
-    get(fetcher, origin + "/api/mcp/grants", token),
+    readWorker(fetcher, origin + "/api/events?limit=50" + filter, token),
+    readWorker(fetcher, origin + "/api/mcp/grants", token),
   ])
   if (!managed)
     add(

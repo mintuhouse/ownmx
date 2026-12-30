@@ -125,6 +125,7 @@ JSON
 | `rotate-password` or `revoke-password` | POST or DELETE /api/password       | Same address object. Issuance requires an enabled alias, `sendSmtp`, a configured provider and `SMTP_TLS_HOST`                           |
 | `send`                                 | POST /api/send                     | Use `address`, `to`, `subject` and `text` as described in the [API reference](manual.md#admin-api). A 202 means accepted by the provider |
 | `events`                               | GET /api/events                    | Metadata only. Supports filters, paging and checkpoints                                                                                  |
+| `watch-forward hello@example.org`      | GET /api/resolve and /api/events   | [Wait for a new exact forward](#check-a-route-after-a-change). Sends no mail                                                             |
 | `grants`                               | GET /api/mcp/grants                | Active grants with the target resource URL, Unix expiry seconds and counts of subscriptions and queued callbacks                         |
 | `grant`                                | POST /api/mcp/grants               | `{"expiresIn":900}` or `{}` for 15 minutes. Range 60–86400 seconds                                                                       |
 | `revoke`                               | DELETE /api/mcp/grants             | `{"id":"<grant id>"}`. Deletes that grant, its subscriptions and any pending deliveries                                                  |
@@ -244,6 +245,7 @@ An example response follows.
 ```
 
 - With `after=0` read the oldest retained entries first. After processing the page successfully, save `checkpoint` and request `after=42` next. While `nextCursor` is non-null, continue immediately. Otherwise poll at a reasonable interval. Deduplicate by `eventId`.
+- Save the checkpoint even for empty pages. For example, if you poll for `mail.failed` after event 42 and events 43–50 are all successful forwards, the response contains no events and checkpoint `"50"`. This keeps a quiet monitor current as older events expire. A page with more matches waiting stops at the last returned event.
 - A response with `possibleGap: true` means OwnMX could no longer find your checkpoint or the following event. Reconcile with your own records, replay the retained window from `after=0` and deduplicate. An empty history can also trigger the warning. Filters alone do not indicate lost events.
 - **Activity** and `scripts/doctor.mjs` warn about failed callbacks across the installation. Use `ownmx_admin grants` to see `failedCallbacks` and `lastCallbackFailure` (Unix seconds) for each active grant. These cumulative counts include terminal rejections and exhausted retries. They disappear when the grant expires or is revoked. Check your receiver, then reconcile from the last good event.
 - Without `after`, read newest first. Use `cursor=<nextCursor>` for older pages. To start following only new events, take `checkpoint` from the first, newest page.
@@ -260,6 +262,18 @@ An example response follows.
 The journal contains alias addresses, actions, timestamps, IDs and counts. It excludes message content, senders of incoming mail, inbox addresses, SMTP passwords and provider errors. Unknown, paused and ineligible incoming addresses are rejected before forwarding. Direct Gmail-to-provider SMTP bypasses the Worker. Its sends cannot appear here. A failed journal write never tells the mail client to resend completed mail.
 
 ## Check a route after a change
+
+For an exact alias, run this with a fresh [CLI session](#admin-client).
+
+```sh
+ownmx_admin watch-forward hello@example.com
+```
+
+Wait for the subject printed in your terminal, then send one message with that subject from a different mailbox. The command checks the saved alias and polls for new activity every five seconds, up to 24 times. It never sends mail or changes the route.
+
+An exit code of zero means OwnMX observed a new successful forward on that exact alias. **Check the subject in every destination inbox.** Another message could have triggered the event. OwnMX never records subjects. The JSON result goes to stdout and the prompt goes to stderr. Partial failures, changed settings, timeouts and expired sessions exit nonzero. Check each inbox before resending.
+
+For a manual check or a pattern route, use the target alias in the event filter. Pattern events identify the target and match type only.
 
 1. Run `ownmx_admin state` locally. Confirm the exact address, domain, external destinations and enabled switch. Check that Cloudflare has verified each destination and points the exact address to the correct Worker.
 2. Run `ownmx_admin events alias=hello@example.com limit=1`. Record the checkpoint. Send from another mailbox, then call the same command with `after=<checkpoint>` instead of `limit=1`.
