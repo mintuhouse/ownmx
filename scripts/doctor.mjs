@@ -238,6 +238,14 @@ export async function doctor(
   if (Array.isArray(grants)) {
     const count = (key) =>
       grants.reduce((sum, row) => sum + (Number.isSafeInteger(row?.[key]) ? row[key] : 0), 0)
+    const failed = count("failedCallbacks")
+    if (failed)
+      add(
+        "next",
+        "Webhooks",
+        failed +
+          " failed notifications on active grants. Check callback availability and reconcile retained events.",
+      )
     add(
       "info",
       "Connections",

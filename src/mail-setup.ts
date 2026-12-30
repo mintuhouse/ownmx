@@ -2,13 +2,18 @@ import { validAddress, validDomain } from "./address.ts"
 import { mailSetupAccess } from "./cloudflare-auth.ts"
 import { cloudflare, isCloudflareId, workerName } from "./cloudflare-client.ts"
 import { withDomains } from "./cloudflare-domains.ts"
-import { cloudflareRoute, snapshot } from "./cloudflare-route.ts"
+import {
+  cloudflareRoute,
+  snapshot,
+  createWorkerRule,
+  removeWorkerRule,
+} from "./cloudflare-route.ts"
 import { domains, managed, type Env } from "./core.ts"
 import { publicDns } from "./dns-check.ts"
 import { error, json, jsonValue } from "./http.ts"
 import { isObject } from "./json.ts"
 import { record, type Context } from "./journal.ts"
-import { mailInventory } from "./mail-inventory.ts"
+import { mailInventory, reportingPolicy } from "./mail-inventory.ts"
 
 interface Setup {
   domain: string
@@ -20,6 +25,9 @@ interface Setup {
   operation: string
   status: "pending" | "active" | "review" | "disconnecting"
   lease: string
+  reports: number
+  report_route: string
+  report_started: number
   dmarc: string
   sending: string
   routing: string
@@ -37,11 +45,13 @@ const external =
 export async function setupList(env: Env) {
   if (!env.CF_ACCOUNT_ID) return []
   const { results } = await env.DB.prepare(
-    "SELECT domain,address,status FROM mail_setups WHERE account_id=? ORDER BY domain",
+    "SELECT domain,address,status,reports FROM mail_setups WHERE account_id=? ORDER BY domain",
   )
     .bind(env.CF_ACCOUNT_ID.toLowerCase())
-    .all<Pick<Setup, "domain" | "address" | "status">>()
-  return results
+    .all<Pick<Setup, "domain" | "address" | "status" | "reports">>()
+  return results.map(({ reports, ...row }) =>
+    reports ? Object.assign(row, { reports: true }) : row,
+  )
 }
 
 function identity(item: unknown, domain: string) {
@@ -137,6 +147,24 @@ function provider(api: Service, zone: string, domain: string) {
     const catchall = snapshot(fallback)
     const index = rules.findIndex((rule) => snapshot(rule) === catchall)
     if (index >= 0) rules.splice(index, 1)
+    // Only set aside a collector rule whose exact snapshot we journaled on
+    // creation. An unknown or changed rule always blocks the operation.
+    let reportId = ""
+    if (setup?.report_route) {
+      const reportIndex = rules.findIndex((rule) => snapshot(rule) === setup.report_route)
+      const rule = rules[reportIndex]
+      const id = rule?.id ?? rule?.tag
+      if (
+        !setup.reports ||
+        !isCloudflareId(id) ||
+        id === fallback.id ||
+        id === fallback.tag ||
+        rules.some((other, i) => i !== reportIndex && (other.id === id || other.tag === id))
+      )
+        throw new Error("Report route changed")
+      reportId = id
+      rules.splice(reportIndex, 1)
+    }
     const sender = send[0]
     if (
       setup?.sender
@@ -146,6 +174,7 @@ function provider(api: Service, zone: string, domain: string) {
       throw new Error("Unowned sender")
     return {
       rules,
+      reportId,
       records,
       settings,
       catchall,
@@ -193,6 +222,7 @@ async function reserve(
   address: string,
   destination: string,
   lease: string,
+  reports: boolean,
 ) {
   const [report, inboxes, view] = await Promise.all([
     publicDns(domain),
@@ -208,9 +238,11 @@ async function reserve(
   )
     return false
   const result = await env.DB.prepare(
-    `INSERT INTO mail_setups(domain,account_id,zone_id,worker,address,destination,operation,status,lease,expires,catchall)
-     SELECT ?,?,?,?,?,?,?,'pending',?,unixepoch()+120,?
+    `INSERT INTO mail_setups(domain,account_id,zone_id,worker,address,destination,operation,status,lease,expires,catchall,reports)
+     SELECT ?,?,?,?,?,?,?,'pending',?,unixepoch()+120,?,?
      WHERE NOT EXISTS (SELECT 1 FROM connected_domains WHERE domain IN (?,?))
+     AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=?)
+     AND NOT EXISTS (SELECT 1 FROM inbound_rules WHERE domain=?)
      AND NOT EXISTS (SELECT 1 FROM aliases WHERE substr(address,instr(address,'@')+1)=?)
      AND NOT EXISTS (SELECT 1 FROM aliases,json_each(aliases.destinations) AS d WHERE lower(substr(d.value,instr(d.value,'@')+1))=?)`,
   )
@@ -224,8 +256,11 @@ async function reserve(
       crypto.randomUUID(),
       lease,
       view.catchall,
+      Number(reports),
       domain,
       destination.split("@")[1] ?? "",
+      domain,
+      domain,
       domain,
       domain,
     )
@@ -247,7 +282,8 @@ async function execute(
 ) {
   const { domain, address, zone_id: zone, lease } = row
   const { inspect, routing, senders, dns, inventory, verifiedSender } = provider(api, zone, domain)
-  const result = () => json({ domain, address, status: row.status })
+  const result = () =>
+    json({ domain, address, status: row.status, ...(row.reports ? { reports: true } : {}) })
   // Enabling or disabling routing touches the shared sender timestamp.
   // Only rebase that field immediately after our own confirmed routing write.
   async function routingChanged(started: number) {
@@ -270,7 +306,7 @@ async function execute(
   }
   async function save() {
     const written = await env.DB.prepare(
-      `UPDATE mail_setups SET status=?,dmarc=?,routing=?,sending=?,sender=?,settings=?
+      `UPDATE mail_setups SET status=?,dmarc=?,routing=?,sending=?,sender=?,settings=?,report_route=?,report_started=?
        WHERE domain=? AND lease=? AND expires>unixepoch()`,
     )
       .bind(
@@ -280,6 +316,8 @@ async function execute(
         row.sending,
         row.sender,
         row.settings,
+        row.report_route,
+        row.report_started,
         domain,
         lease,
       )
@@ -302,6 +340,16 @@ async function execute(
   try {
     if (!remove && !(await api.verifiedInboxes(row.account_id)).has(row.destination))
       throw new Error("Inbox verification changed")
+    if (
+      row.reports &&
+      !(await env.DB.prepare("SELECT 1 FROM dmarc_collectors WHERE domain=? AND generation=?")
+        .bind(domain, row.operation)
+        .first())
+    )
+      throw new Error("Collector changed")
+    // An unconfirmed POST may still appear in Cloudflare's rule list.
+    if (row.report_started > Math.floor(Date.now() / 1000) - 60)
+      throw new Error("Wait for report route")
     let view = await inspect(row)
     // A failed route POST can leave a reservation. Only clear it after the
     // in-flight window and a fresh, complete list proving no rule exists.
@@ -347,18 +395,29 @@ async function execute(
       const locked = await env.DB.prepare(
         `UPDATE mail_setups SET status='disconnecting' WHERE domain=? AND lease=?
          AND EXISTS (SELECT 1 FROM aliases WHERE address=? AND destinations=json_array(?) AND enabled=1
-          AND provider='cloudflare' AND send_api=0 AND send_smtp=0 AND secret IS NULL)
+          AND expires_at IS NULL AND provider='cloudflare' AND send_api=0 AND send_smtp=0 AND secret IS NULL)
          AND NOT EXISTS (SELECT 1 FROM aliases WHERE address<>? AND substr(address,instr(address,'@')+1)=?)
          AND NOT EXISTS (SELECT 1 FROM inbound_rules WHERE domain=?)
-         AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=?)`,
+         AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=? AND (mail_setups.reports=0 OR generation<>mail_setups.operation))`,
       )
         .bind(domain, lease, address, row.destination, address, domain, domain, domain)
         .run()
       if (!locked.meta.changes)
         return conflict(
-          "Disable DMARC collection, restore the original alias and remove additional aliases and rules first.",
+          "Restore the original alias and remove additional aliases, rules and any manually enabled DMARC collector first.",
         )
       row.status = "disconnecting"
+      if (view.reportId) {
+        if (
+          !(await removeWorkerRule(api, routing, {
+            rule_id: view.reportId,
+            snapshot: row.report_route,
+          }))
+        )
+          throw new Error("Report route changed")
+        row.report_route = ""
+        await save()
+      }
       if (owned) await route("DELETE")
       async function clean() {
         const current = await inspect(row)
@@ -406,16 +465,18 @@ async function execute(
 
     if (!row.dmarc) {
       const comment = "OwnMX " + row.operation
+      const policy = row.reports ? reportingPolicy(domain) : "v=DMARC1; p=reject;"
       const created = await api.post(dns, {
         name: "_dmarc." + domain,
         type: "TXT",
-        content: '"v=DMARC1; p=reject;"',
+        content: '"' + policy + '"',
         ttl: 1,
         comment,
       })
       if (
         !isObject(created) ||
         created.comment !== comment ||
+        (created.content !== policy && created.content !== '"' + policy + '"') ||
         !mailInventory(domain, [created]).dmarc
       )
         throw new Error("DMARC not confirmed")
@@ -465,7 +526,23 @@ async function execute(
     row.status = "pending"
     if (view.settings.status === "ready") {
       if (!owned) await route("POST")
-      if (ready) row.status = "active"
+      // Use a fresh inventory after the first route exists. Never claim an
+      // existing report rule, even one pointing to this exact Worker.
+      if (row.reports && !row.report_route && owned) {
+        row.report_started = Math.floor(Date.now() / 1000)
+        await save()
+        const created = await createWorkerRule(
+          api,
+          routing,
+          view.rules,
+          "dmarc-reports@" + domain,
+          row.worker,
+          crypto.randomUUID(),
+        )
+        row.report_route = created.snapshot
+        row.report_started = 0
+      }
+      if (ready && (!row.reports || row.report_route)) row.status = "active"
     }
     await save()
     return result()
@@ -506,14 +583,17 @@ export async function mailSetup(
   if (!isObject(input) || typeof input.domain !== "string" || !validDomain(input.domain))
     return invalidSetup()
   const domain = input.domain.toLowerCase()
-  const start = Object.keys(input).length !== 1
+  const reports = input.reports === true
+  const fields = Object.keys(input).length
+  const start = !remove && fields !== 1
+  if (remove && fields !== (reports ? 2 : 1)) return invalidSetup()
   const address = typeof input.address === "string" ? input.address.toLowerCase() : ""
   const destination = typeof input.destination === "string" ? input.destination.toLowerCase() : ""
   if (
     start &&
-    (remove ||
-      domain.length > 191 ||
-      Object.keys(input).length !== 3 ||
+    (domain.length > 191 ||
+      fields !== (reports ? 4 : 3) ||
+      (reports && address === "dmarc-reports@" + domain) ||
       !validAddress(address) ||
       !address.endsWith("@" + domain) ||
       !validAddress(destination) ||
@@ -529,7 +609,20 @@ export async function mailSetup(
     const zone = await api.findZone(account, domain)
     if (!zone?.active || !zone.full) return conflict("Choose an active Cloudflare DNS zone.")
     if (start) {
-      if (!(await reserve(env, api, zone.id, account, worker, domain, address, destination, lease)))
+      if (
+        !(await reserve(
+          env,
+          api,
+          zone.id,
+          account,
+          worker,
+          domain,
+          address,
+          destination,
+          lease,
+          reports,
+        ))
+      )
         return conflict(external)
       env = await withDomains(env)
       await record(env, ctx, address, "created")
@@ -537,11 +630,21 @@ export async function mailSetup(
       const claim = await env.DB.prepare(
         `UPDATE mail_setups SET lease=?,expires=unixepoch()+120 WHERE domain=? AND account_id=? AND zone_id=? AND worker=?
          AND expires<=unixepoch() AND (?=1 OR status IN ('review','pending'))
+         AND (?=0 OR reports=?)
          AND EXISTS (SELECT 1 FROM aliases WHERE aliases.address=mail_setups.address AND enabled=1
            AND destinations=json_array(mail_setups.destination) AND provider='cloudflare'
-           AND secret IS NULL AND send_api=0 AND send_smtp=0)`,
+           AND expires_at IS NULL AND secret IS NULL AND send_api=0 AND send_smtp=0)`,
       )
-        .bind(lease, domain, account, zone.id, worker, Number(remove))
+        .bind(
+          lease,
+          domain,
+          account,
+          zone.id,
+          worker,
+          Number(remove),
+          Number(remove),
+          Number(reports),
+        )
         .run()
       if (!claim.meta.changes)
         return conflict("Setup is busy or the domain changed. Refresh and try again.")

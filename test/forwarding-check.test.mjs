@@ -104,6 +104,8 @@ test("invalid checkpoints and truncated activity cannot verify a test", async ()
     /checkpoint/,
   )
   const run = await forwardingTest(() => ({ checkpoint: "42" }), alias)
+  const gap = { events: [forward(1)], possibleGap: true }
+  assert.equal((await forwardingTest(() => gap, alias, run)).result.kind, "blocked")
   const page = { events: [forward(1)], nextCursor: "92" }
   assert.equal((await forwardingTest(() => page, alias, run)).result.kind, "blocked")
 })

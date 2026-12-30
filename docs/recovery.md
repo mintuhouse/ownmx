@@ -1,0 +1,62 @@
+# Upgrade and recover OwnMX
+
+See **Administrator** or `setup.release` in the authenticated state response for the release date. Save the exact commit too, especially for custom builds.
+
+Keep the Worker release, private configuration and D1 backup together. A working alias list alone cannot recover route ownership. D1 also contains inbox addresses, SMTP password digests, access grants and possibly encrypted callbacks and DMARC source IPs. Keep exports outside Git, in protected storage. Delete temporary copies after the drill.
+
+## Save a recovery point
+
+1. Finish pending setup and disconnect operations. Record the current Git commit, deployed Worker version, database ID and domain list privately. Save the private Wrangler configuration, OAuth client settings and the original secrets in your password manager. An export cannot recover Worker secrets.
+2. Check the account and binding before running any command. Use your installation’s private configuration. For a [Deploy button copy](deploy.md), use its populated `wrangler.toml`. For a manual deployment use your `wrangler.jsonc`. Keep the script below in one terminal. It assumes a local Wrangler 4 installation and the default `DB` binding. For a button copy set `config=wrangler.toml` in the example.
+
+```sh
+umask 077
+backup_dir="$(mktemp -d "$HOME/ownmx-backup.XXXXXXXX")" || exit 1
+config=wrangler.jsonc
+wrangler d1 time-travel info DB --config "$config" --json > "$backup_dir/bookmark.json"
+wrangler d1 export DB --remote --config "$config" --output "$backup_dir/ownmx.sql"
+```
+
+Keep the [Time Travel bookmark](https://developers.cloudflare.com/d1/reference/time-travel/) with the backup. Check your plan’s retention window. The bookmark and the later [SQL export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) can differ if writes occur between them. Keep the original export untouched. Separately save Cloudflare’s routing rules, publishing settings and DNS inventory. A D1 restore leaves provider configuration as it is.
+
+## Check a restored copy
+
+Use a trusted, complete export from your installation. SQL files are executable. On a private machine, load the export into a fresh file with the SQLite CLI. Stop on any import error and use a new directory for another attempt.
+
+```sh
+sqlite3 -bail "$backup_dir/restored.sqlite" < "$backup_dir/ownmx.sql"
+node scripts/recovery.mjs "$backup_dir/restored.sqlite"
+```
+
+The checker opens the local database read-only. It never contacts Cloudflare. It checks SQLite integrity, foreign keys, the default [D1 migration history](https://developers.cloudflare.com/d1/reference/migrations/), required schema objects, columns and local ownership links. It prints counts and findings without addresses, IDs or credentials. Run it with the code you plan to deploy.
+
+| Result             | Next step                                                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `checked` (exit 0) | Compare counts with your records. Review each pending migration before upgrading.                                          |
+| `failed` (exit 1)  | Check the copy, release and migration ledger. Stop if the import was incomplete or if this checkout predates the database. |
+| `review` (exit 2)  | Investigate unfinished operations or missing evidence. Compare current provider state before resuming setup or cleanup.    |
+
+A successful check cannot prove the export contains every row, that stored credentials still work or that a live route is unchanged. Never reconstruct ownership from a similar address. For a fictional recovery drill run `node --test test/recovery.test.mjs`. It restores a previous schema, checks it, applies newer migrations on the disposable copy and reopens it.
+
+## Export forwarding settings
+
+If the check passes, you can also write a private inventory for a move or manual comparison.
+
+```sh
+node scripts/recovery.mjs "$backup_dir/restored.sqlite" --routes "$backup_dir/routes.json"
+```
+
+Use a new output path. This file contains every saved alias and destination in the copy, its effective status and deadline, plus ordered inbound rules. Treat the addresses and patterns as private. Expiry uses the local clock. The export omits credentials, sending permissions, grants, provider rules, ownership records and history. Review the list against the domains you still manage. Recreate expired addresses as paused and verify each inbox before enabling mail. Keep the full backup for recovery.
+
+## Upgrade an existing copy
+
+1. Record the exact upstream revision you want. A button installation is an independent repository. Start a review branch in that private copy. Compare application files against the chosen revision and bring across the code, browser assets, scripts, lockfile and new migrations together. Preserve the populated `wrangler.toml`, especially the Worker name and database ID. Review template differences manually. Keep previews off the production database.
+2. Run `npm test` and [the full project checks](https://github.com/mintuhouse/ownmx/blob/main/CONTRIBUTING.md) before release. Check the pending list with `wrangler d1 migrations list DB --remote --config "$config"`. Confirm the expected account, database and files. If a migration would break the current Worker, plan a coordinated maintenance window.
+3. For the button, review the build command and merge only when ready for the automatic deployment. For manual installs, apply `wrangler d1 migrations apply DB --remote --config "$config"`, then `wrangler deploy --config "$config" --keep-vars` after successful migration. Keep the hostname and binding unchanged. Follow the [identity migration checklist](cloudflare.md#upgrade-an-existing-installation) for older sign-in configurations.
+4. Run the [public verification](headless.md#verify-a-deployment), sign in and compare aliases, permissions, DMARC collection and **Aliases → Check routes** with your inventory. Confirm the cron schedule. Use a separate approved [delivery test](quickstart.md#test-both-directions) for inbox proof.
+
+## Recover after an incident
+
+- **Code problem.** Use a [Worker rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) only when the previous code supports the current data and settings. Older code can ignore alias expiry, send reservations or managed report routes. Avoid rolling back behind migration 0011 once these features are in use. A Worker rollback leaves D1 at its current version.
+- **Data loss.** Stop writes and scheduled callbacks before restoring. Plan for incoming mail during the outage. Capture the current state first. Choose the last good bookmark in D1 Time Travel and verify the database ID and recovery time. A restore replaces current data and can discard newer changes. For SQL recovery, restore into a separate empty database and inspect it before switching bindings.
+- **Before resuming.** Compare settings with live DNS and provider routes. Leave changed or unrecognized records untouched. Recheck paused and expired aliases, deleted identities, SMTP credentials, grants and queued callbacks. Restoring old state can revive access or repeat notifications. Revoke obsolete grants and credentials and reconcile recent submissions against provider logs before retrying. Re-enable one scheduler only after reviewing the queue.

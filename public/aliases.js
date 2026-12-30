@@ -1,5 +1,13 @@
 import { $, dialog, esc, btn, icon, modal, names, providerName, preview } from "./ui.js"
-import { routeSummary, canTestSending, aliasAddress, aliasName, parseTargets } from "./flow.js"
+import {
+  routeSummary,
+  canTestSending,
+  aliasAddress,
+  aliasName,
+  parseTargets,
+  randomAliasName,
+  expiryChange,
+} from "./flow.js"
 function person(email) {
   const parts = email.split("@")[0].split(/[._-]/).filter(Boolean)
   if (!parts.length) parts.push(email)
@@ -8,6 +16,12 @@ function person(email) {
 }
 function empty() {
   return `<div class="empty">Create an alias to start forwarding mail. ${btn("create", "New alias", "link")}</div>`
+}
+
+function deadline(alias) {
+  if (!alias?.expiresAt) return ""
+  const date = new Date(alias.expiresAt * 1000)
+  return esc((date.getTime() <= Date.now() ? "Expired " : "Expires ") + date.toLocaleString())
 }
 export function showAliases(content, { aliases, api, state, domain, mailSetup }) {
   const canCheck = state.setup?.cloudflare || preview
@@ -91,6 +105,7 @@ export function showAliases(content, { aliases, api, state, domain, mailSetup })
     <button class="plain sending" data-do="client" aria-label="Client settings for ${esc(a.address)}">${icon("sending", 16)} Settings</button>
     <button class="status ${a.enabled ? "on" : ""}" data-do="toggle" aria-label="${a.enabled ? "Pause" : "Activate"} ${esc(a.address)}">${a.enabled ? "Enabled" : "Paused"}</button>
     <button class="plain more" data-do="more" aria-expanded="false" aria-label="Actions for ${esc(a.address)}">${icon("more", 19)}</button>
+    ${a.expiresAt ? `<small class="route-result">${deadline(a)}</small>` : ""}
     ${routeResult(a)}
   </div>`,
         )
@@ -199,15 +214,29 @@ async function inboxOptions(panel, targets, api) {
   }
 }
 
-export function editor(a, { api, domain, state, change }) {
+function expiryOptions(a, state) {
+  if (a && state.mailSetups?.some((setup) => setup.address === a.address)) return ""
+  return `<label>Auto-pause<select name="lifetime">
+    ${a?.expiresAt ? `<option value="">Keep current date · ${deadline(a)}</option>` : ""}
+    <option value="${a?.expiresAt ? "never" : ""}">Never</option>
+    <option value="1">In 24 hours</option>
+    <option value="7">In 7 days</option>
+    <option value="30">In 30 days</option>
+    </select></label>
+    <small>At expiry, OwnMX pauses this alias and revokes its SMTP password. Direct provider credentials stay active.</small>`
+}
+
+export function editor(a, { api, domain, state, change, draftLocal = "" }) {
   modal(
     a ? "Edit alias" : "New alias",
     `
     <label>Alias<div class="field"><input aria-label="Alias name" name="local" maxlength="254" autocapitalize="none" spellcheck="false" placeholder="hello" required
-      value="${a ? esc(a.address.split("@")[0]) : ""}" ${a ? "readonly" : ""}><span>@${esc(domain)}</span></div></label>
+      value="${esc(a ? a.address.split("@")[0] : draftLocal)}" ${a ? "readonly" : ""}><span>@${esc(domain)}</span></div></label>
+    ${a ? "" : '<button type="button" class="link" id="random-alias">Generate random name</button>'}
     <div id="inbox-options" role="status" hidden></div>
     <label>Forward to<textarea rows="2" required name="targets" placeholder="you@example.com">${esc(a?.destinations.join("\n") || "")}</textarea></label>
     <small>Paste up to 10 verified external inboxes, separated by commas or new lines.</small>
+    ${expiryOptions(a, state)}
     ${a ? "" : '<details class="migration"><summary>Sending and forwarding options</summary>'}
     <label>Worker sending provider<select name="provider"><option value="">None · Forward only</option>
       ${Object.keys(names)
@@ -236,6 +265,7 @@ export function editor(a, { api, domain, state, change }) {
           sendApi: Boolean(form.get("provider")) && form.has("sendApi"),
           sendSmtp: Boolean(form.get("provider")) && form.has("sendSmtp"),
           destinations: targets,
+          ...expiryChange(form.get("lifetime")),
         },
         a ? "Alias updated" : "Alias saved · Checking forwarding",
       )
@@ -246,6 +276,10 @@ export function editor(a, { api, domain, state, change }) {
     void inboxOptions($("#inbox-options"), dialog.querySelector("textarea"), api)
   if (!a) {
     const field = dialog.querySelector('[name="local"]')
+    $("#random-alias").addEventListener("click", () => {
+      field.value = randomAliasName()
+      field.select()
+    })
     field.addEventListener("change", () => {
       field.value = aliasName(field.value, domain)
     })
@@ -381,6 +415,7 @@ export async function confirmAlias(action, a, setup, change, api) {
   modal(
     title,
     `<p>${esc(a.address)} will ${a.enabled ? "reject incoming mail." : "accept mail routed to this Worker."}</p>
+     ${!a.enabled && a.expiresAt ? `<p>${deadline(a)}. Activation clears an expired deadline and keeps any future deadline. Create a new OwnMX SMTP password if needed.</p>` : ""}
      ${a.enabled ? revokeNotice : ""}`,
     () => change("PATCH", { address: a.address, enabled: !a.enabled }, "Alias updated"),
     title,

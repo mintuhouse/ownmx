@@ -129,3 +129,18 @@ test("partial groups, changed or duplicate records and incomplete responses fail
   ])
     assert.throws(() => check([{ ...rows[0], ...delta }, ...rows.slice(1)]), /DNS/)
 })
+
+test("only the same-domain report address is recognized in a tagged reporting policy", () => {
+  const report = {
+    ...dmarc,
+    content: '"v=DMARC1; p=reject; rua=mailto:dmarc-reports@example.org;"',
+  }
+  assert.equal(check([report]).dmarcId, dmarc.id)
+  for (const content of [
+    report.content.replace("example.org", "another.example"),
+    report.content.replace("dmarc-reports@", "hello@"),
+    report.content.replace("example.org;", "example.org,mailto:also@example.org;"),
+  ])
+    assert.throws(() => check([{ ...report, content }]))
+  assert.throws(() => check([{ ...report, comment: "" }]))
+})

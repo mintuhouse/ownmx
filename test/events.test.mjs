@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { eventRequest, publish, retry } from "../src/events.ts"
+import { callbackWarning } from "../src/grants.ts"
 import { database } from "./support/sqlite.mjs"
 
 const alias = "alerts@example.org"
@@ -242,6 +243,7 @@ test("stop on permanent responses, attempt cap, expired grants, or removed domai
   const queued = () => first("SELECT * FROM mcp_deliveries")
   await grant()
   await subscribe()
+  assert.equal(await callbackWarning(env), null)
   handler.deliver = () => new Response(null, { status: 413 })
   await fire()
   assert.equal(await queued(), null)
@@ -252,6 +254,10 @@ test("stop on permanent responses, attempt cap, expired grants, or removed domai
   await run("UPDATE mcp_deliveries SET due_at=0, attempts=4")
   await retry(env)
   assert.equal(await queued(), null)
+  const warning = await callbackWarning(env)
+  assert.equal(warning.count, 2)
+  assert.ok(warning.latest > 0)
+  assert.deepEqual(Object.keys(warning).toSorted(), ["count", "latest"])
   env.DOMAINS = "example.net"
   await fire()
   assert.equal(calls.length, 4)

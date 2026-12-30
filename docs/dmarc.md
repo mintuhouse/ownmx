@@ -1,6 +1,6 @@
 # Collect aggregate DMARC reports
 
-OwnMX summarizes aggregate feedback for a selected domain. It does not request forensic reports, change policy based on a report or automatically edit DNS. Apply migration 0010 before deploying. Keep the scheduled trigger enabled for expiry.
+OwnMX summarizes aggregate feedback for a selected domain. It never requests forensic reports or changes policy based on a report. Apply all pending migrations before deploying. Migration 0010 adds the processor and 0011 adds optional setup for new domains. Keep the scheduled trigger enabled for expiry.
 
 ## Read the chart
 
@@ -15,6 +15,14 @@ In this sample, 482 of 492 messages passed. Under **Received reports**, open the
 Choose **With failures only** to narrow the list. The chart still covers all reports. Above the list, **Failed sources** ranks up to five IPs by failed messages across the full window. In this sample, one source accounts for all 10 failures across five reports. Compare unfamiliar IPs with your senders before changing policy.
 
 ## Setup
+
+### New domain without existing mail
+
+In [automatic setup](cloudflare.md#activate-email-on-an-unused-domain), select **Collect DMARC reports** before activating email. This option starts off. OwnMX reserves `dmarc-reports@example.org` on your domain, includes the same-domain `rua` destination in its new `p=reject` policy and adds an exact Worker route. The report address cannot forward ordinary mail or send messages.
+
+Open **DMARC** after sending your first messages. Participating receivers usually report daily. To remove this configuration, use **Disconnect email** in Setup. After checking its saved records and routes, OwnMX removes the mail setup and permanently deletes that domain’s saved reports. The processor cannot be disabled independently for this setup.
+
+### Already connected or using manual setup
 
 1. In **DMARC**, select a managed domain. Check that `dmarc-reports@example.org` is unused, including any patterns that deliver to an existing mailbox. Choose **Enable processor**. This reserves the exact address locally ahead of wildcard rules. An existing exact alias blocks reservation.
 2. Create an exact Cloudflare Email Routing rule for that address with the OwnMX Worker as the action. Leave existing routes intact. The receiving MX must be Cloudflare. Another inbound adapter requires its own trusted authentication checks.
@@ -31,7 +39,7 @@ The parser accepts a bounded subset of current and legacy XML with one attachmen
 
 D1 holds the reporter label, policy domain and action, reporting period, receipt time, source IPs, counts, alignment and disposition, and a hashed duplicate key. Reports expire from the dashboard after 30 days and are purged on the next scheduled run. Raw messages, XML and attachments are discarded. Source data stays out of webhooks and MCP. Protect database backups separately.
 
-To stop, remove only your added rua destination and dedicated routing rule, then choose **Disable processor**. Disabling deletes the stored reports for this domain immediately. Disable before disconnecting the domain.
+To stop a manually configured processor, remove only your added rua destination and dedicated routing rule, then choose **Disable processor**. Disabling deletes the stored reports for this domain immediately. Disable before disconnecting the domain.
 
 ## Headless access
 

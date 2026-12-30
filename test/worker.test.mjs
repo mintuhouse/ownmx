@@ -278,7 +278,11 @@ test("status-only updates preserve a newer route, revoke on pause and cannot smu
 
 test("admin setup safely describes discovery without exposing callback destinations", async (t) => {
   const { env, api } = await setup(t)
-  const setupInfo = async () => (await (await api("state")).json()).setup
+  const setupInfo = async () => {
+    const { release, ...settings } = (await (await api("state")).json()).setup
+    assert.match(release, /^\d{4}\.\d{2}\.\d{2}$/)
+    return settings
+  }
   assert.deepEqual(await setupInfo(), { mcpUrl: null, webhooks: "off", workerName: null })
   env.MCP_ORIGIN = "https://example.org"
   env.MCP_WEBHOOK_ORIGINS = "discover"

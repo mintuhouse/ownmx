@@ -9,7 +9,7 @@ import { validAddress } from "./address.ts"
 import { aliasesApi, smtpHost, stateAliases } from "./aliases.ts"
 import { configured } from "./delivery.ts"
 import { dmarcApi } from "./dmarc.ts"
-import { grants } from "./grants.ts"
+import { grants, callbackWarning } from "./grants.ts"
 import { listEvents, scheduled, type Context } from "./journal.ts"
 import { error, json } from "./http.ts"
 import { mcp } from "./mcp.ts"
@@ -127,10 +127,11 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
 
   if (pathname === "/api/state" && method === "GET") {
     const names = domains(env)
-    const [aliases, collectors, mailSetups] = await Promise.all([
+    const [aliases, collectors, mailSetups, callbacks] = await Promise.all([
       stateAliases(env, names),
       dmarcDomains(env, names),
       setupList(env),
+      callbackWarning(env),
     ])
     return json({
       domains: names,
@@ -139,7 +140,9 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
       dmarcDomains: collectors,
       disconnectableDomains: disconnectableDomains(env, aliases, collectors),
       setup: {
+        release: "2026.12.31",
         ...(session ? { cloudflare: true, mailAccess: mailSetupAccess(session.scopes) } : {}),
+        ...(callbacks ? { callbacks } : {}),
         workerName: workerName(url.hostname) ?? null,
         mcpUrl:
           env.MCP_ORIGIN &&
@@ -168,6 +171,7 @@ async function api(request: Request, url: URL, env: Env, ctx?: Context) {
           sendApi: row.send_api === 1,
           sendSmtp: row.send_smtp === 1,
           hasPassword: !!row.hasPassword,
+          expiresAt: row.expires_at ?? undefined,
         })),
     })
   }

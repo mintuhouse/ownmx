@@ -123,7 +123,7 @@ async function listAliases(env: Env, args: Record<string, unknown>) {
     return null
   const { results } = await env.DB.prepare(
     `SELECT address, enabled, json_array_length(destinations) AS destinationCount, provider, send_api AS sendApi, send_smtp AS sendSmtp
-     FROM aliases WHERE address > ? AND substr(address,instr(address,'@')+1)
+     FROM effective_aliases WHERE address > ? AND substr(address,instr(address,'@')+1)
      IN (SELECT value FROM json_each(?)) ORDER BY address LIMIT ?`,
   )
     .bind(cursor, JSON.stringify(domains(env)), limit + 1)
@@ -144,7 +144,7 @@ async function listAliases(env: Env, args: Record<string, unknown>) {
 async function status(env: Env) {
   const names = domains(env)
   const counts = await env.DB.prepare(
-    `SELECT COUNT(*) AS aliases, COALESCE(SUM(enabled),0) AS enabled FROM aliases
+    `SELECT COUNT(*) AS aliases, COALESCE(SUM(enabled),0) AS enabled FROM effective_aliases
     WHERE substr(address,instr(address,'@')+1) IN (SELECT value FROM json_each(?))`,
   )
     .bind(JSON.stringify(names))

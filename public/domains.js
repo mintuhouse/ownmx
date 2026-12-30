@@ -17,9 +17,10 @@ function mailControls(setup, state, running = false) {
   if (running && setup.status === "pending")
     return '<span role="status">Checking Cloudflare…</span>'
   const retry = setup.status === "pending" || setup.status === "review"
-  const disconnect = state.dmarcDomains?.includes(setup.domain)
-    ? reportLink(setup.domain)
-    : btn("mail-disconnect", "Disconnect email", "link")
+  const disconnect =
+    !setup.reports && state.dmarcDomains?.includes(setup.domain)
+      ? reportLink(setup.domain)
+      : btn("mail-disconnect", "Disconnect email", "link")
   return `<div class="mail-controls" data-mail="${esc(setup.domain)}">
     ${badge(mailLabels[setup.status] || "Unknown")}
     ${mailAccess(state) ? (retry ? btn("mail-retry", "Retry setup") : "") + disconnect : mailGrant(setup.domain)}
@@ -41,7 +42,8 @@ export function mailPanel(setup, state, running) {
   }[setup.status]
   return `<section id="mail-panel" class="table line">
     <div><h3>${setup.status === "active" ? "Managed by OwnMX" : esc(setup.address)}</h3>
-    <p>${esc(message || "Check your Cloudflare settings.")}</p></div>
+    <p>${esc(message || "Check your Cloudflare settings.")}</p>
+    ${setup.reports ? `<p>DMARC reports · dmarc-reports@${esc(setup.domain)}</p>` : ""}</div>
     ${mailControls(setup, state, running)}
   </section>`
 }
@@ -50,8 +52,10 @@ export function confirmMailDisconnect(setup, updateMail) {
   modal(
     "Disconnect email for " + esc(setup.domain) + "?",
     `<p>Forwarding for <strong>${esc(setup.address)}</strong> and Cloudflare sending on this domain will stop.</p>
-     <p>OwnMX checks the alias, route, sending setup and DNS records before removing what it created. Changed or unfamiliar records require review. Your inbox and Gmail settings stay intact.</p>`,
-    () => updateMail({ domain: setup.domain }, "DELETE"),
+     <p>OwnMX checks the alias, routes, sending setup and DNS records before removing what it created. Changed or unfamiliar records require review. Your inbox and Gmail settings stay intact.</p>
+     ${setup.reports ? `<p class="red">This also removes the report route for dmarc-reports@${esc(setup.domain)} and permanently deletes all saved DMARC reports for this domain.</p>` : ""}`,
+    () =>
+      updateMail({ domain: setup.domain, ...(setup.reports ? { reports: true } : {}) }, "DELETE"),
     "Disconnect email",
   )
 }
@@ -298,16 +302,23 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
       ${choices.length > 1 ? '<option value="">Choose a verified inbox…</option>' : ""}
       ${choices.map((inbox) => `<option>${esc(inbox)}</option>`).join("")}
     </select></label>
+    <label class="check"><input name="reports" type="checkbox">Collect DMARC reports</label>
+    <small>Reserve dmarc-reports@${esc(name)} and add it to the DMARC policy. OwnMX keeps summaries and source IPs for up to 30 days.</small>
     <div class="mail-offer">
       <p>Connect this domain to OwnMX and its authorized clients. Route this address through the Worker and enable Cloudflare transactional sending. Set up Gmail or another SMTP client separately.</p>
       <p>Setup adds MX, SPF, DKIM and <strong>DMARC p=reject</strong>. This can block unauthenticated mail from this domain and its subdomains. Cloudflare keeps sent message previews for about seven days by default.</p>
     </div>
     <button type="button" id="manual-connect" class="link">Connect domain without changing DNS</button>`,
       (form) => {
+        const address = aliasAddress(form.get("local"), name)
+        const reports = form.has("reports")
+        if (reports && address.toLowerCase() === "dmarc-reports@" + name)
+          throw new Error("Choose a different alias. This address is reserved for reports.")
         return updateMail({
           domain: name,
-          address: aliasAddress(form.get("local"), name),
+          address,
           destination: form.get("destination"),
+          ...(reports ? { reports: true } : {}),
         })
       },
       "Activate email",

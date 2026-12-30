@@ -2,14 +2,22 @@
   "entry": [
     "src/index.ts!",
     "public/start.js!",
+    "extension/popup.js!",
     "docs/assets/site.js",
     "dev.mjs",
     "scripts/{ai-ui.js,build-ui.mjs}",
-    "scripts/{admin,check-dns,deploy-check,doctor,init,verify}.mjs",
+    "scripts/{admin,check-dns,deploy-check,doctor,init,recovery,verify}.mjs",
     "test/**/*.test.mjs",
     "examples/build-plugin.mjs"
   ],
-  "project": ["src/**/*.ts!", "public/**/*.js!", "docs/assets/*.js", "**/*.mjs", "*.ts"],
+  "project": [
+    "src/**/*.ts!",
+    "public/**/*.js!",
+    "extension/*.js!",
+    "docs/assets/*.js",
+    "**/*.mjs",
+    "*.ts"
+  ],
   "includeEntryExports": true,
   "ignoreIssues": { "scripts/ai-ui.js": ["exports"] },
   "vite": true,

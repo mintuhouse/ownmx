@@ -77,7 +77,10 @@ function reportSetup(data, state, byAddress) {
   const domain = data.domain
   const { address, enabled, mailto, policy } = data
   const collision = !enabled && byAddress(address)
-  const managed = state.mailSetups?.some((item) => item.domain === domain)
+  const managed = state.mailSetups?.find((item) => item.domain === domain)
+  if (managed?.reports)
+    return `<p>Automatic email setup manages the route and DMARC policy for <strong>${esc(address)}</strong>.</p>
+      <p>${managed.status === "active" && enabled ? "Leave the route and policy unchanged to keep automatic cleanup available." : "Review the domain in Setup before continuing."} Disconnecting email also deletes saved reports.</p>`
   return `<div class="table steps">
     <section><b ${enabled ? 'class="done"' : ""}>${enabled ? icon("check") : "1"}</b>
       <div><h3>${enabled ? "Report processor enabled" : "Reserve the report address"}</h3>
@@ -114,7 +117,7 @@ export async function showDmarc(content, { api, domain, state, byAddress, load }
         ${daily.some((day) => day.failed) ? '<span role="status" id="report-count"></span><label class="report-filter"><input type="checkbox" id="failures-only"> With failures only</label>' : ""}
       </div>
       <div class="table" id="reports"></div>`
-          : `<p>${enabled ? "No reports received yet. Check the route and rua entry below. Participating receivers usually report daily after seeing your mail." : "Enable the processor and complete the two provider steps to start collecting aggregate reports."}</p>`
+          : `<p>${enabled ? "No reports received yet. Participating receivers usually report daily after seeing your mail." : "Enable the processor and complete the two provider steps to start collecting aggregate reports."}</p>`
       }
       <p class="tip">OwnMX keeps report summaries and source IPs for up to ${esc(days)} days. It discards raw messages.</p>
       <details class="migration" ${reports.length ? "" : "open"}><summary>Report collection · ${enabled ? "Enabled" : "Off"}</summary>
@@ -150,7 +153,7 @@ export async function showDmarc(content, { api, domain, state, byAddress, load }
     ]) {
       content
         .querySelector(`[data-do="dmarc-${key}"]`)
-        .addEventListener("click", (event) =>
+        ?.addEventListener("click", (event) =>
           copyValue(event.currentTarget, value).catch((error) => notify(error.message)),
         )
     }

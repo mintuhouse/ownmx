@@ -8,7 +8,7 @@ export async function grants(request: Request, env: Env) {
   if (!request.headers.has("Authorization")) return error("CLI session required.", 403)
   if (request.method === "GET") {
     const { results } = await env.DB.prepare(
-      `SELECT g.id, g.resource, g.expires_at AS expiresAt, g.access_expires_at AS accessExpiresAt,
+      `SELECT g.id, g.resource, g.failed_callbacks AS failedCallbacks, g.last_callback_failure AS lastCallbackFailure,g.expires_at AS expiresAt, g.access_expires_at AS accessExpiresAt,
          CASE WHEN g.refresh_hash IS NULL THEN 'personal' ELSE 'oauth' END AS kind,
          (SELECT COUNT(*) FROM mcp_subscriptions s WHERE s.grant_id = g.id AND s.expires_at > unixepoch()) AS subscriptions,
          (SELECT COUNT(*) FROM mcp_deliveries d JOIN mcp_subscriptions s ON s.id=d.subscription_id WHERE s.grant_id=g.id) AS queued
@@ -49,4 +49,13 @@ export async function grants(request: Request, env: Env) {
     .first<{ expiresAt: number }>()
   if (!row) return error("Grant creation failed.", 500)
   return json({ id, token, resource, expiresAt: row.expiresAt, scope: mcpScope }, 201)
+}
+
+export async function callbackWarning(env: Env) {
+  if (!env.MCP_ORIGIN || !env.MCP_WEBHOOK_ORIGINS) return null
+  return env.DB.prepare(`SELECT sum(failed_callbacks) AS count, max(last_callback_failure) AS latest
+    FROM mcp_grants WHERE resource=? AND access_hash IS NOT NULL AND expires_at>unixepoch()
+    AND failed_callbacks>0 HAVING sum(failed_callbacks)>0`)
+    .bind(env.MCP_ORIGIN + "/mcp")
+    .first<{ count: number; latest: number }>()
 }

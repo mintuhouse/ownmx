@@ -289,3 +289,12 @@ test("a working or deleted alias cannot establish successful forwarding for anot
   assert.match(receiving.message, /1 enabled/)
   assert.doesNotMatch(receiving.message, /@/)
 })
+
+test("terminal callback failures are actionable without identifying subscribers", async () => {
+  const config = setup({
+    "/api/mcp/grants": { grants: [{ id: "private-grant", failedCallbacks: 3 }] },
+  })
+  const checks = JSON.stringify(await doctor([domain], config))
+  assert.match(checks, /3 failed notifications/)
+  assert.doesNotMatch(checks, /private-grant/)
+})

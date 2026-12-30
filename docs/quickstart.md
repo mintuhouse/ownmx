@@ -51,9 +51,21 @@ Stay in the `ownmx` directory. Sign in to Wrangler 4 with a Cloudflare account t
 
 In OwnMX, choose **Domains → Review DNS**. If a lookup is incomplete, **Retry DNS** repeats the read-only checks. If there’s no verified inbox for automatic setup, add a destination outside your managed domains in Cloudflare Email Routing. Confirm the email in that inbox, then choose **Recheck inboxes** in the same dialog.
 
-- **Unused domain.** Confirm nobody sends or receives mail on the domain or its subdomains. Six empty checks alone cannot establish that. Choose **Allow email setup in Cloudflare**, review the alias and inbox, then **Activate email**. This adds routing, transactional sending and a DMARC `p=reject` policy that can affect subdomains. [Keep Setup open until activation finishes](cloudflare.md#activate-email-on-an-unused-domain).
+- **Unused domain.** Confirm nobody sends or receives mail on the domain or its subdomains. Six empty checks alone cannot establish that. Choose **Allow email setup in Cloudflare**, review the alias and inbox, optionally select [**Collect DMARC reports**](dmarc.md), then **Activate email**. This adds routing, transactional sending and a DMARC `p=reject` policy that can affect subdomains. [Keep Setup open until activation finishes](cloudflare.md#activate-email-on-an-unused-domain).
 - **Cloudflare already receives mail.** Choose **Connect domain** and create an alias. Connect only an **Empty** exact route. Leave external rules alone. If you see **Conflict**, choose another address.
 - **Another provider receives mail.** Keep the current MX records. They control incoming mail for the whole domain. Follow the [migration and rollback guide](migration.md) before switching.
+
+## Make a temporary address
+
+In **Aliases → New alias**, choose **Generate random name**, pick a verified inbox and set **Auto-pause** to 24 hours, 7 days or 30 days. Save, then check the route in **Setup** before using the address. The first alias created by **Activate email** stays permanent.
+
+When time runs out, OwnMX rejects mail to that address even with a catch-all. It also blocks Worker sending and invalidates the OwnMX SMTP password. The alias stays reserved. Choose **Activate alias** to reuse it. Direct provider credentials in Gmail or other clients keep working until you revoke them at the provider.
+
+### Optional browser shortcut
+
+For a Chromium browser, review the [extension source](https://github.com/mintuhouse/ownmx/tree/main/extension) in your checkout. Open the browser’s extensions page, enable Developer mode, choose **Load unpacked** and select the `extension` directory. No build is needed.
+
+Enter your HTTPS dashboard origin and a connected mail domain. Choose **Review in OwnMX**. Sign in if asked, choose a destination and save the alias. The shortcut stores only those two settings locally. It requests no browser permissions and reads no page content. The draft travels in the URL fragment. During sign-in, the dashboard can keep it in this tab for ten minutes. If browser storage is disabled, reopen the shortcut after signing in.
 
 ## Test both directions
 

@@ -111,7 +111,13 @@ async function main() {
     body,
     redirect: "error",
     signal: AbortSignal.timeout(30000),
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      ...(command === "send" && process.env.OWNMX_IDEMPOTENCY_KEY !== undefined
+        ? { "Idempotency-Key": process.env.OWNMX_IDEMPOTENCY_KEY }
+        : {}),
+    },
   })
   if (response.status === 401) throw new Error(sessionHelp(origin))
   const data = await response.json().catch(() => {

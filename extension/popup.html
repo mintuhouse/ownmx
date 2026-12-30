@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Draft an OwnMX alias</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <form>
+      <h1>New alias</h1>
+      <label
+        >Dashboard URL<input
+          type="url"
+          required
+          id="dashboard"
+          placeholder="https://ownmx.example.com"
+      /></label>
+      <label>Mail domain<input required id="domain" placeholder="example.com" /></label>
+      <div><strong>Draft</strong><button type="button" id="shuffle">Randomize</button></div>
+      <output id="address"></output>
+      <p id="status" role="status">
+        Choose the forwarding inbox and save in OwnMX. This shortcut remembers only the two settings
+        above.
+      </p>
+      <button type="submit">Review in OwnMX ↗</button>
+    </form>
+  </body>
+</html>

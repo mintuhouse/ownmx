@@ -45,6 +45,8 @@ In the dashboard, **Ask OwnMX** can answer “What failed recently?” or “Whi
 | Reply from my domain                   | [SMTP settings](docs/manual.md#send-with-cloudflare-or-ses) · [Gmail](docs/manual.md#connect-gmail) |
 | Check why mail failed                  | [Troubleshooting](docs/quickstart.md#if-a-test-fails) · [DMARC reports](docs/dmarc.md)              |
 | Automate routing and events            | [API and CLI](docs/headless.md) · [ChatGPT and MCP](docs/chatgpt.md)                                |
+| Create a short-lived address           | [Random aliases and the browser shortcut](docs/quickstart.md#make-a-temporary-address)              |
+| Update an installation                 | [Backups, upgrades and recovery](docs/recovery.md)                                                  |
 
 ## Contribute
 

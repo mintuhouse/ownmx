@@ -1,4 +1,4 @@
-import { pendingSetup, selectedDomain } from "./flow.js"
+import { aliasDraft, pendingSetup, selectedDomain } from "./flow.js"
 import { $, dialog, esc, btn, icon, modal, preview, notify, copyValue } from "./ui.js"
 import {
   showAliases,
@@ -415,7 +415,7 @@ document.addEventListener("click", async (event) => {
           "Administrator",
           preview
             ? "<p>Local preview uses sample data on this computer. Forwarding and sending are disabled.</p>"
-            : `<p>Signed in with Cloudflare.</p><p><a href="/api/cli" target="_blank" rel="noreferrer">Start a CLI session ↗</a> · Up to 15 minutes</p>${btn("logout", "Sign out")}`,
+            : `<p>Signed in with Cloudflare. OwnMX ${esc(state.setup.release ?? "")}</p><p><a href="/api/cli" target="_blank" rel="noreferrer">Start a CLI session ↗</a> · Up to 15 minutes</p>${btn("logout", "Sign out")}`,
         )
         break
       case "logout":
@@ -488,8 +488,14 @@ document.addEventListener("keydown", (event) => {
   $(".menu")?.previousElementSibling?.focus()
   closeMenu()
 })
-export function start(data, request, signIn) {
+export function start(data, request, signIn, fragment) {
   api = request
   login = signIn
+  const draft = aliasDraft(fragment, data.domains)
+  if (draft) domain = draft.domain
   display(data)
+  if (!fragment) return
+  if (!draft) notify("Open a draft for a connected domain.")
+  else if (byAddress(draft.address)) notify("That address already exists. Choose another name.")
+  else editor(null, { api, domain, state, change, draftLocal: draft.name })
 }

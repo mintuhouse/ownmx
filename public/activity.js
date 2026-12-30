@@ -29,6 +29,7 @@ export function showActivity(content, { state, domain, aliases, activityAlias, b
         <option value="">All aliases</option>${aliases.map(({ address }) => `<option ${address === activityAlias ? "selected" : ""}>${esc(address)}</option>`).join("")}</select>
       <span id="event-scope" role="status"></span>
       ${btn("refresh-events", "Refresh")}</div>
+    ${setup?.callbacks ? `<p role="status" class="rule-note"><strong>Webhook delivery needs attention</strong> · ${esc(setup.callbacks.count)} failed notifications across active connections. Latest failure ${esc(new Date(setup.callbacks.latest * 1000).toLocaleString())}. Check your callback service and reconcile recent events. This alert covers all domains.</p>` : ""}
     <div id="event-counts"></div>
     <div class="table" id="history" aria-live="polite"></div>
     <div id="more-events"></div>

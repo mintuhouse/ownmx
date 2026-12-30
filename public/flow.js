@@ -155,7 +155,7 @@ export function routeCheck(alias, events, checks) {
 export async function forwardingTest(api, alias, run) {
   const params = new URLSearchParams({ alias: alias.address, limit: run ? 50 : 1 })
   if (run) params.set("after", run.after)
-  const { checkpoint, events, nextCursor } = await api("events?" + params)
+  const { checkpoint, events, nextCursor, possibleGap } = await api("events?" + params)
   if (!run) {
     if (typeof checkpoint !== "string" || !/^\d+$/.test(checkpoint))
       throw new Error("Missing activity checkpoint")
@@ -165,6 +165,8 @@ export async function forwardingTest(api, alias, run) {
       result: routeCheck(alias, []),
     }
   }
+  if (possibleGap)
+    return { result: hold("Some activity may be missing. Reload Setup to start a new test.") }
   if (nextCursor)
     return {
       result: hold("Over 50 events arrived. Review activity and reload Setup for a new test."),
@@ -274,6 +276,18 @@ export function routePresentation(status, enabled) {
   }
 }
 
+export function randomAliasName() {
+  const suffix = crypto.getRandomValues(new Uint8Array(8))
+  return "mx-" + Array.from(suffix, (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+
+// An omitted field keeps a deadline on edits. Only an explicit "Never" clears it.
+export function expiryChange(lifetime, now = Date.now()) {
+  if (!lifetime) return {}
+  if (lifetime === "never") return { expiresAt: null }
+  return { expiresAt: Math.floor(now / 1000) + Number(lifetime) * 86400 }
+}
+
 // A pasted address can only use the domain the owner selected.
 export function aliasName(input, domain) {
   const value = input.trim()
@@ -326,4 +340,10 @@ export function routeSummary(alias, check, report, setup) {
     issue: false,
     label: check.ownership === "external" ? "Connected · External" : "Connected · Managed by OwnMX",
   }
+}
+
+export function aliasDraft(fragment, domains) {
+  const match = /^#new=(mx-[a-f0-9]{16})@([a-z0-9.-]{3,253})$/.exec(fragment)
+  if (!match || !domains.includes(match[2])) return null
+  return { name: match[1], domain: match[2], address: match[1] + "@" + match[2] }
 }

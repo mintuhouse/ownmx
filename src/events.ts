@@ -227,7 +227,8 @@ async function attempt(env: Env, job: Job) {
   if (response.status === 410) {
     await forget(env, id, row.credentials)
   }
-  return response.status === 408 || response.status === 429 || response.status >= 500
+  if (response.status === 408 || response.status === 429 || response.status >= 500) return "retry"
+  return response.ok || response.status === 410 ? false : "failed"
 }
 
 // Atomically claim a bounded batch and schedule 5, 10, 20, 40 minute backoff.
@@ -246,8 +247,17 @@ async function drain(env: Env, eventId: string | null) {
     .all<Job>()
   await Promise.all(
     results.map(async (job) => {
-      const transient = await attempt(env, job).catch(() => true)
-      if (!transient || job.attempts >= 5) {
+      const status = await attempt(env, job).catch(() => "retry")
+      if (status !== "retry" || job.attempts >= 5) {
+        if (status) {
+          // One count per terminal response. No addresses, URLs or event IDs.
+          await env.DB.prepare(
+            `UPDATE mcp_grants SET failed_callbacks=failed_callbacks+1,last_callback_failure=unixepoch()
+             WHERE id=(SELECT grant_id FROM mcp_subscriptions WHERE id=?) AND resource=?`,
+          )
+            .bind(job.subscription_id, env.MCP_ORIGIN + "/mcp")
+            .run()
+        }
         await env.DB.prepare(
           "DELETE FROM mcp_deliveries WHERE subscription_id=? AND event_id=? AND attempts=?",
         )

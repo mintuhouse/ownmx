@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "OwnMX alias shortcut",
+  "description": "Draft a random address and review it in your own dashboard.",
+  "version": "1.0.0",
+  "action": { "default_popup": "popup.html", "default_title": "Draft an OwnMX alias" }
+}

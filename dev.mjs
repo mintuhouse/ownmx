@@ -94,7 +94,7 @@ if (sample) {
 
 function sampleSetup() {
   return env.DB.prepare(
-    "SELECT address FROM mail_setups WHERE account_id=? AND domain=? AND worker=? AND status='active'",
+    "SELECT address,reports FROM mail_setups WHERE account_id=? AND domain=? AND worker=? AND status='active'",
   )
     .bind(env.CF_ACCOUNT_ID, mailDomain, env.WORKER_NAME)
     .first()
@@ -104,7 +104,8 @@ function sampleSetup() {
 async function previewMail(input, method, reply) {
   const { domain, address, destination } = input
   const fields = Object.keys(input).length
-  if (domain !== mailDomain || (method === "DELETE" && fields !== 1))
+  const reports = input.reports === true
+  if (domain !== mailDomain || (method === "DELETE" && fields !== (reports ? 2 : 1)))
     return reply({ error: "Choose the empty sample domain." }, 400)
   if (method === "DELETE") {
     const removed = await env.DB.prepare(
@@ -115,9 +116,9 @@ async function previewMail(input, method, reply) {
        AND NOT EXISTS (SELECT 1 FROM aliases WHERE address<>mail_setups.address
          AND substr(address,instr(address,'@')+1)=mail_setups.domain)
        AND NOT EXISTS (SELECT 1 FROM inbound_rules WHERE domain=mail_setups.domain)
-       AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=mail_setups.domain)`,
+       AND reports=? AND NOT EXISTS (SELECT 1 FROM dmarc_collectors WHERE domain=mail_setups.domain AND (mail_setups.reports=0 OR generation<>mail_setups.operation))`,
     )
-      .bind(env.CF_ACCOUNT_ID, domain, env.WORKER_NAME)
+      .bind(env.CF_ACCOUNT_ID, domain, env.WORKER_NAME, Number(reports))
       .run()
     return removed.meta.changes
       ? reply({ domain, status: "disconnected" })
@@ -130,16 +131,17 @@ async function previewMail(input, method, reply) {
       : reply({ error: "No setup to resume." }, 409)
   }
   if (
-    fields !== 3 ||
+    fields !== (reports ? 4 : 3) ||
     typeof address !== "string" ||
     !validAddress(address) ||
+    (reports && address.toLowerCase() === "dmarc-reports@" + mailDomain) ||
     !address.endsWith("@" + mailDomain) ||
     destination !== verifiedInbox
   )
     return reply({ error: "Choose a valid alias and the verified inbox." }, 400)
   const created = await env.DB.prepare(
-    `INSERT INTO mail_setups(account_id,domain,worker,zone_id,address,destination,operation,status)
-     SELECT ?,?,?,?,?,?,?,'active'
+    `INSERT INTO mail_setups(account_id,domain,worker,zone_id,address,destination,operation,status,reports)
+     SELECT ?,?,?,?,?,?,?,'active',?
      WHERE NOT EXISTS (SELECT 1 FROM connected_domains WHERE account_id=? AND domain=?)
        AND NOT EXISTS (SELECT 1 FROM aliases JOIN json_each(destinations) AS dest
          WHERE substr(address,instr(address,'@')+1)=? OR lower(substr(dest.value,instr(dest.value,'@')+1))=?)`,
@@ -152,6 +154,7 @@ async function previewMail(input, method, reply) {
       address.toLowerCase(),
       destination,
       crypto.randomUUID(),
+      Number(reports),
       env.CF_ACCOUNT_ID,
       domain,
       domain,
@@ -170,7 +173,7 @@ async function previewRoute(url, method, reply) {
     const selected = await withDomains(env)
     if (!domains(selected).includes(domain)) return reply({ error: "Choose a domain." }, 400)
     const { results } = await env.DB.prepare(
-      "SELECT address,enabled FROM aliases WHERE substr(address,instr(address,'@')+1)=?",
+      "SELECT address,enabled FROM effective_aliases WHERE substr(address,instr(address,'@')+1)=?",
     )
       .bind(domain)
       .all()

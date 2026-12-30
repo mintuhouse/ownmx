@@ -95,7 +95,16 @@ export async function dmarcApi(request: Request, env: Env) {
         .run()
       if (!changed.meta.changes && !(await generation(env, domain)))
         return error("Check for an existing alias or unfinished domain setup.", 409)
-    } else await env.DB.prepare("DELETE FROM dmarc_collectors WHERE domain=?").bind(domain).run()
+    } else {
+      const deletion = await env.DB.prepare("DELETE FROM dmarc_collectors WHERE domain=?")
+        .bind(domain)
+        .run()
+      if (!deletion.meta.changes && (await generation(env, domain)))
+        return error(
+          "Collection is managed by automatic setup. Review Disconnect email in Setup.",
+          409,
+        )
+    }
   } else return error("Use GET or PUT.", 405)
   const id = await generation(env, domain)
   const { results } = id

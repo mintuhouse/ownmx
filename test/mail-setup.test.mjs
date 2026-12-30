@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import test from "node:test"
 import { withDomains } from "../src/cloudflare-domains.ts"
 import { dnsOwnership, mailSetup, setupList } from "../src/mail-setup.ts"
 import { cloudflareRoute } from "../src/cloudflare-route.ts"
+import { dmarcApi } from "../src/dmarc.ts"
 import { database } from "./support/sqlite.mjs"
 
 const origin = "https://ownmx.demo.workers.dev"
@@ -29,6 +31,8 @@ const scopes = [
 const account = "a".repeat(32)
 const zone = "b".repeat(32)
 const ruleId = "c".repeat(32)
+const collectorId = "e".repeat(32)
+const collectorAddress = "dmarc-reports@" + domain
 const senderId = "d".repeat(32)
 const ok = (result) => Response.json({ success: true, result })
 const page = (result) =>
@@ -114,7 +118,8 @@ function setup(t, file) {
       if (path === r) return ok(data.settings)
       if (path === rules) return page([...data.rules, data.fallback])
       if (path === rules + "/catch_all") return ok(data.fallback)
-      if (path === rules + "/" + ruleId) return ok(data.rules[0])
+      if (path.startsWith(rules + "/"))
+        return ok(data.rules.find((x) => path === rules + "/" + x.id))
       if (path === s) return data.paginated ? page(data.senders) : ok(data.senders)
       if (path === s + "/" + senderId + "/dns/status") return ok({ status: data.status })
     }
@@ -146,14 +151,16 @@ function setup(t, file) {
       }
       if (path === rules) {
         if (data.touch) data.settings.modified = today()
-        data.rules.push({ ...body, id: ruleId, source: "api" })
-        return ok(data.rules[0])
+        const id = body.matchers[0].value === collectorAddress ? collectorId : ruleId
+        data.rules.push({ ...body, id, source: "api" })
+        return ok(data.rules.at(-1))
       }
     }
     if (method === "DELETE") {
-      if (path === rules + "/" + ruleId) {
+      const index = data.rules.findIndex((x) => path === rules + "/" + x.id)
+      if (index >= 0) {
         if (data.touch) data.settings.modified = today()
-        return ok(data.rules.pop())
+        return ok(data.rules.splice(index, 1)[0])
       }
       if (path === r + "/dns") {
         assert.deepEqual(JSON.parse(init.body), {})
@@ -427,4 +434,131 @@ test("failed route creation is never replayed while outstanding", async (t) => {
   await env.DB.prepare("UPDATE route_ownership SET created_at=unixepoch()-65").run()
   assert.equal((await (await run({ domain })).json()).status, "active")
   assert.equal(data.writes.length, 5)
+})
+
+async function startReports(step) {
+  const pending = { domain, address, reports: true, status: "pending" }
+  assert.deepEqual(await (await step({ ...input, reports: true })).json(), pending)
+  assert.deepEqual(await (await step({ domain })).json(), pending)
+  assert.deepEqual(await (await step({ domain })).json(), pending)
+}
+
+test("opt-in report policy and rule survive reopen and require explicit disconnect consent", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ownmx-report-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, "db.sqlite")
+  const { env, data, step, web, disconnect } = setup(t, file)
+  await startReports(step)
+  const pattern = await env.DB.prepare(
+    "INSERT INTO inbound_rules(domain,kind,pattern,target,priority,enabled) VALUES(?,'catchall','*',?,1,1)",
+  )
+    .bind(domain, address)
+    .run()
+  assert.equal(pattern.meta.changes, 0)
+  const active = { domain, address, reports: true, status: "active" }
+  assert.deepEqual(await (await step({ domain })).json(), active)
+  assert.equal(
+    data.records[1].content,
+    '"v=DMARC1; p=reject; rua=mailto:' + collectorAddress + ';"',
+  )
+  assert.deepEqual(
+    data.rules.map((x) => x.matchers[0].value),
+    [address, collectorAddress],
+  )
+  assert.deepEqual(data.rules[1].actions, [{ type: "worker", value: ["ownmx"] }])
+  assert.equal(
+    await env.DB.prepare("SELECT 1 FROM aliases WHERE address=?").bind(collectorAddress).first(),
+    null,
+  )
+  await env.DB.prepare(
+    "INSERT INTO dmarc_reports(generation,fingerprint,report) SELECT generation,'one','{}' FROM dmarc_collectors",
+  ).run()
+  env.DB.close()
+  env.DB = database(file)
+  assert.deepEqual(await setupList(env), [active])
+  const disable = new Request(origin + "/api/dmarc", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domain, enabled: false }),
+  })
+  assert.equal((await dmarcApi(disable, await withDomains(env))).status, 409)
+  assert.equal((await disconnect()).status, 409)
+  const cleanup = () => step({ domain, reports: true }, "DELETE")
+  const writes = data.writes.length
+  async function blockChange(item, key, value) {
+    const before = item[key]
+    item[key] = value
+    assert.equal((await (await cleanup()).json()).status, "review")
+    assert.equal(data.writes.length, writes)
+    item[key] = before
+  }
+  await blockChange(data.rules[1], "name", "edited")
+  await blockChange(data.fallback, "enabled", true)
+  await blockChange(data.records[1], "content", "v=DMARC1; p=reject;")
+  assert.ok(await env.DB.prepare("SELECT 1 FROM dmarc_reports").first())
+  assert.deepEqual(await (await cleanup()).json(), { domain, status: "disconnected" })
+  assert.deepEqual(data.records, [web])
+  assert.deepEqual(data.rules, [])
+  assert.equal(await env.DB.prepare("SELECT 1 FROM dmarc_collectors").first(), null)
+  assert.equal(await env.DB.prepare("SELECT 1 FROM dmarc_reports").first(), null)
+})
+
+test("setup never adopts a collector or an existing route even if it targets this Worker", async (t) => {
+  const { env, data, step } = setup(t)
+  const opted = { ...input, reports: true }
+  assert.equal((await step({ ...input, reports: "true" })).status, 400)
+  assert.equal((await step({ ...opted, address: collectorAddress })).status, 400)
+  await env.DB.prepare("INSERT INTO dmarc_collectors(domain,generation) VALUES(?,'manual')")
+    .bind(domain)
+    .run()
+  assert.equal((await step(opted)).status, 409)
+  assert.equal(data.writes.length, 0)
+  await env.DB.prepare("DELETE FROM dmarc_collectors").run()
+  await startReports(step)
+  const writes = data.writes.length
+  data.rules.push({
+    ...data.rules[0],
+    id: collectorId,
+    matchers: [{ type: "literal", field: "to", value: collectorAddress }],
+  })
+  assert.equal((await (await step({ domain })).json()).status, "review")
+  assert.equal((await (await step({ domain, reports: true }, "DELETE")).json()).status, "review")
+  assert.equal(data.writes.length, writes)
+})
+
+test("ambiguous report rule creation suspends both retries and teardown", async (t) => {
+  const { data, step } = setup(t)
+  await startReports(step)
+  data.reject = "POST /email/routing/rules"
+  assert.equal((await (await step({ domain })).json()).status, "review")
+  data.reject = ""
+  const writes = data.writes.length
+  assert.equal((await (await step({ domain })).json()).status, "review")
+  assert.equal((await (await step({ domain, reports: true }, "DELETE")).json()).status, "review")
+  assert.equal(data.writes.length, writes)
+})
+
+test("upgrading a managed domain keeps its manual report collector independent", (t) => {
+  const db = new DatabaseSync(":memory:")
+  t.after(() => db.close())
+  const directory = new URL("../migrations/", import.meta.url)
+  const apply = (name) => db.exec(readFileSync(new URL(name, directory), "utf8"))
+  for (const name of readdirSync(directory).toSorted()) {
+    if (name.endsWith(".sql") && name < "0011") apply(name)
+  }
+  db.prepare(`INSERT INTO mail_setups(domain,account_id,zone_id,worker,address,destination,operation,status)
+      VALUES(?,?,?,'ownmx',?,?,'initial','active')`).run(
+    domain,
+    account,
+    zone,
+    address,
+    destination,
+  )
+  db.prepare("INSERT INTO dmarc_collectors(domain,generation) VALUES(?,'manual')").run(domain)
+  apply("0011_report_setup.sql")
+  const setupRow = db.prepare("SELECT * FROM mail_setups").get()
+  assert.equal(setupRow.reports, 0)
+  assert.equal(setupRow.report_route, "")
+  db.exec("DELETE FROM mail_setups")
+  assert.equal(db.prepare("SELECT generation FROM dmarc_collectors").get().generation, "manual")
 })

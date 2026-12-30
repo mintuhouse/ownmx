@@ -78,6 +78,20 @@ JSON
 
 Each HTTP call uses `Authorization: Bearer <OWNMX_SESSION>`. Write requests require `Content-Type: application/json`. Only the CLI session can manage grants at `/api/mcp/grants`. Cloudflare domain discovery, connection and route controls require a browser session. When restricting access at the edge, keep sign-in and its callback reachable for the owner, plus discovery, OAuth and MCP for [ChatGPT](chatgpt.md).
 
+## Schedule an alias to pause
+
+For `create` or `update`, set `expiresAt` to a future integer Unix timestamp in seconds. Omit it to keep the existing deadline or use `null` to remove it. New aliases default to no deadline. The initial alias in automatic setup cannot expire.
+
+After the deadline, `state` shows `enabled: false` and `hasPassword: false`. The alias still wins over patterns, so a catch-all cannot pick up its mail. A status change to enabled clears an expired deadline and keeps any future one. Issue a new OwnMX SMTP password if needed. Direct provider SMTP remains independent.
+
+## Retry an API send
+
+Give each logical message a fresh `Idempotency-Key` request header. The CLI accepts the same value in `OWNMX_IDEMPOTENCY_KEY` for `send`. Generate a UUID once, store it with the job and reuse it only for that job. Keys take 8–128 ASCII letters, digits or `._:-` characters. Without a key each request is independent.
+
+For 24 hours after the first attempt, the same alias, key and message return the recorded outcome with `Idempotency-Replayed: true`. A 202 means provider acceptance. A 502 with `unknown` can mean an in-flight send, timeout or missing receipt. Check again with the same key and consult provider logs before trying a new one. For `suppressed`, [review the block](cloudflare.md) before starting a new submission. Changing the message or rotating the session secret can give a 409. Authorization is checked on every request.
+
+D1 stores two digests, an outcome and an expiry. Scheduled cleanup removes expired receipts. After expiry, or after restoring an older backup, the same key may send again. This protection applies only to the Worker send API. Each dashboard test is a new submission.
+
 ## Choose how an alias can send
 
 Set `provider` to `"cloudflare"` or `"ses"` and configure that provider on the Worker. Set both booleans explicitly when creating an alias. For example, to allow the admin API alone on an existing alias that already has a provider, run the following command.
@@ -161,6 +175,8 @@ An example response follows.
 ```
 
 - With `after=0` read the oldest retained entries first. After processing the page successfully, save `checkpoint` and request `after=42` next. While `nextCursor` is non-null, continue immediately. Otherwise poll at a reasonable interval. Deduplicate by `eventId`.
+- A response with `possibleGap: true` means OwnMX could no longer find your checkpoint or the following event. Reconcile with your own records, replay the retained window from `after=0` and deduplicate. An empty history can also trigger the warning. Filters alone do not indicate lost events.
+- **Activity** and `scripts/doctor.mjs` warn about failed callbacks across the installation. Use `ownmx_admin grants` to see `failedCallbacks` and `lastCallbackFailure` (Unix seconds) for each active grant. These cumulative counts include terminal rejections and exhausted retries. They disappear when the grant expires or is revoked. Check your receiver, then reconcile from the last good event.
 - Without `after`, read newest first. Use `cursor=<nextCursor>` for older pages. To start following only new events, take `checkpoint` from the first, newest page.
 - Keep filters constant for each consumer. Optional filters are `domain`, `alias` and `name`. The page size is 1–50, default 20. The per-event `cursor` is always null because the webhook protocol does not replay historical events.
 - History includes only configured domains and is limited to seven days or 1,000 rows, whichever comes first. The five-minute scheduled trigger cleans expired rows and retries pending webhooks. A consumer offline beyond retention may miss entries.

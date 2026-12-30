@@ -58,6 +58,10 @@ export async function record(
 
 export async function scheduled(_controller: unknown, env: Env) {
   await Promise.all([
+    env.DB.prepare("DELETE FROM send_requests WHERE expires_at<=unixepoch()").run(),
+    env.DB.prepare(
+      "UPDATE aliases SET enabled=0, secret=NULL WHERE expires_at<=unixepoch() AND enabled=1",
+    ).run(),
     env.DB.prepare("DELETE FROM route_events WHERE created_at <= unixepoch() - 604800").run(),
     env.DB.prepare("DELETE FROM mcp_grants WHERE expires_at <= unixepoch()").run(),
     env.DB.prepare("DELETE FROM dmarc_reports WHERE received <= unixepoch() - 2592000").run(),
@@ -124,11 +128,23 @@ export async function listEvents(env: Env, params: Record<string, unknown>) {
       limit + 1,
     )
     .all<EventRow>()
+  // Filters hide intervening events, so never infer loss from the first
+  // matching row. Check the entire retained window only when resuming.
+  const possibleGap =
+    ascending &&
+    anchor !== null &&
+    anchor > 0 &&
+    !(await env.DB.prepare(
+      "SELECT 1 FROM route_events WHERE seq IN (?, ?) AND created_at > unixepoch() - 604800 LIMIT 1",
+    )
+      .bind(anchor, anchor + 1)
+      .first())
   const page = results.slice(0, limit)
   const events = page.map((row): unknown => JSON.parse(row.payload))
   const last = page.at(-1)?.seq
   return {
     events,
+    ...(possibleGap ? { possibleGap: true } : {}),
     nextCursor: results.length > limit && last !== undefined ? String(last) : null,
     checkpoint: String((ascending ? last : page[0]?.seq) ?? (ascending ? anchor : 0)),
   }

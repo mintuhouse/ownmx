@@ -1,10 +1,10 @@
 import { validAddress, validDomain } from "./address.ts"
 import { digest, lookup, managed, type Alias, type Env } from "./core.ts"
-import { configured, SuppressedAddress } from "./delivery.ts"
+import { configured } from "./delivery.ts"
 import { error, json, readJson } from "./http.ts"
 import { record, type Context } from "./journal.ts"
 import { isObject, isStringList } from "./json.ts"
-import { plainMail, submitMail } from "./mail.ts"
+import { sendOnce } from "./send-request.ts"
 import { sendingPermissions } from "./permissions.ts"
 
 export function smtpHost(env: Env) {
@@ -15,9 +15,9 @@ export function smtpHost(env: Env) {
 export async function stateAliases(env: Env, names: string[]) {
   if (!names.length) return []
   const { results } = await env.DB.prepare(
-    `SELECT address, destinations, enabled, provider, send_api, send_smtp,
+    `SELECT address, destinations, enabled, provider, send_api, send_smtp, expires_at,
             COALESCE(secret <> '', 0) AS hasPassword
-     FROM aliases WHERE lower(substr(address,instr(address,'@')+1))
+     FROM effective_aliases WHERE lower(substr(address,instr(address,'@')+1))
        IN (SELECT value FROM json_each(?)) ORDER BY address`,
   )
     .bind(JSON.stringify(names))
@@ -59,7 +59,8 @@ export async function aliasesApi(request: Request, pathname: string, env: Env, c
     if (alias.send_smtp !== 1) return error("SMTP sending is disabled for this alias.", 403)
     const password = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))))
     const result = await env.DB.prepare(
-      "UPDATE aliases SET secret = ? WHERE address = ? AND enabled = 1 AND provider = ? AND send_smtp = 1",
+      `UPDATE aliases SET secret = ? WHERE address = ? AND enabled = 1 AND provider = ? AND send_smtp = 1
+       AND (expires_at IS NULL OR expires_at > unixepoch())`,
     )
       .bind(await digest(password), address, alias.provider)
       .run()
@@ -82,27 +83,7 @@ export async function aliasesApi(request: Request, pathname: string, env: Env, c
     ) {
       return error("Check the recipient, subject (1–45 bytes) and body (1–8192 characters).")
     }
-    try {
-      await submitMail(
-        env,
-        ctx,
-        alias.provider,
-        address,
-        [to],
-        plainMail(address, to, subject, text),
-      )
-      return json({ accepted: true }, 202)
-    } catch (failure) {
-      if (failure instanceof SuppressedAddress)
-        return json({ error: failure.message, outcome: "suppressed" }, 502)
-      return json(
-        {
-          error: "Submission unconfirmed. Check the provider logs before retrying.",
-          outcome: "unknown",
-        },
-        502,
-      )
-    }
+    return sendOnce(request, env, ctx, alias.provider, { address, to, subject, text })
   }
   return error("Not found.", 404)
 }
@@ -135,10 +116,14 @@ async function patchAlias(
   if (enabled !== undefined) {
     if (typeof enabled !== "boolean" || Object.keys(input).length !== 2)
       return error("Provide only the alias address and enabled status.")
-    const flag = Number(enabled)
+    // Explicit reactivation clears a spent deadline and never restores a password.
     mutation = env.DB.prepare(
-      "UPDATE aliases SET enabled=?, secret=CASE WHEN ?=1 THEN secret ELSE NULL END WHERE address=? AND enabled<>?",
-    ).bind(flag, flag, address, flag)
+      enabled
+        ? `UPDATE aliases SET enabled=1, secret=NULL,
+           expires_at=CASE WHEN expires_at<=unixepoch() THEN NULL ELSE expires_at END
+           WHERE address=? AND (enabled=0 OR expires_at<=unixepoch())`
+        : "UPDATE aliases SET enabled=0, secret=NULL WHERE address=? AND enabled=1",
+    ).bind(address)
   } else {
     if (
       typeof sendApi !== "boolean" ||
@@ -172,7 +157,16 @@ async function saveAlias(
   creating: boolean,
   ctx?: Context,
 ) {
-  const { enabled, provider, destinations } = input
+  const { enabled, provider, destinations, expiresAt } = input
+  if (
+    expiresAt !== undefined &&
+    expiresAt !== null &&
+    (typeof expiresAt !== "number" ||
+      !Number.isInteger(expiresAt) ||
+      expiresAt <= Math.floor(Date.now() / 1000) ||
+      expiresAt > 253402300799)
+  )
+    return error("Use a future expiry in Unix seconds, or null to remove it.")
   if (
     typeof enabled !== "boolean" ||
     !(provider === null || provider === "cloudflare" || provider === "ses")
@@ -204,12 +198,20 @@ async function saveAlias(
     const domain = address.slice(address.indexOf("@") + 1)
     const imported = Number(env.importedDomains?.includes(domain) ?? false)
     const result = await env.DB.prepare(
-      `INSERT INTO aliases(send_api, send_smtp, destinations, enabled, provider, address)
-         SELECT ?, ?, ?, ?, ?, ? WHERE ${external}
+      `INSERT INTO aliases(send_api, send_smtp, expires_at, destinations, enabled, provider, address)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${external}
          AND (? = 0 OR EXISTS (SELECT 1 FROM connected_domains WHERE account_id = ? AND domain = ?))
          ON CONFLICT(address) DO NOTHING`,
     )
-      .bind(permissions.api, permissions.smtp, ...values, imported, account, domain)
+      .bind(
+        permissions.api,
+        permissions.smtp,
+        expiresAt ?? null,
+        ...values,
+        imported,
+        account,
+        domain,
+      )
       .run()
     if (result.meta.changes) await record(env, ctx, address, "created")
     return result.meta.changes
@@ -219,18 +221,42 @@ async function saveAlias(
           409,
         )
   }
+  const setDeadline = expiresAt !== undefined
   const result = await env.DB.prepare(
     `UPDATE aliases SET secret = CASE WHEN ? = 1 AND provider = ? AND send_smtp = 1
-       AND COALESCE(?, send_smtp) = 1 THEN secret ELSE NULL END,
+       AND COALESCE(?, send_smtp) = 1 AND (expires_at IS NULL OR expires_at>unixepoch())
+       THEN secret ELSE NULL END,
        send_api = COALESCE(?, send_api), send_smtp = COALESCE(?, send_smtp),
-       destinations = ?, enabled = ?, provider = ? WHERE address = ? AND ${external}`,
+       expires_at = CASE WHEN ? THEN ? ELSE expires_at END,
+       destinations = ?, enabled = ?, provider = ? WHERE address = ? AND ${external}
+       AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM mail_setups WHERE address=aliases.address))
+       AND (? OR expires_at IS NULL OR expires_at>unixepoch())`,
   )
-    .bind(Number(enabled), provider, permissions.smtp, permissions.api, permissions.smtp, ...values)
+    .bind(
+      Number(enabled),
+      provider,
+      permissions.smtp,
+      permissions.api,
+      permissions.smtp,
+      Number(setDeadline),
+      expiresAt ?? null,
+      ...values,
+      expiresAt ?? null,
+      Number(!enabled || setDeadline),
+    )
     .run()
-  if (!result.meta.changes)
-    return (await lookup(env, address))
-      ? error("A destination domain was added. Refresh and check the addresses.", 409)
-      : error("Alias no longer exists.", 404)
+  if (!result.meta.changes) {
+    const current = await lookup(env, address)
+    if (!current) return error("Alias no longer exists.", 404)
+    if (
+      expiresAt &&
+      (await env.DB.prepare("SELECT 1 FROM mail_setups WHERE address=?").bind(address).first())
+    )
+      return error("The first alias created by automatic setup cannot expire.", 409)
+    if (enabled && !setDeadline && current.expires_at && current.expires_at <= Date.now() / 1000)
+      return error("This alias expired. Set a new expiry or reactivate it.", 409)
+    return error("A destination domain was added. Refresh and check the addresses.", 409)
+  }
   await record(env, ctx, address, "updated")
   return json({})
 }

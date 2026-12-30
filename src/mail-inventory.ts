@@ -10,6 +10,8 @@ type RecordRow = Record<string, unknown>
 const mailLabel =
   /^(?:_domainkey|_dmarc|_bimi|_mta-sts|_smtp|_submission|_submissions|_imap|_imaps|_pop3|_pop3s|_autodiscover|_amazonses|cf-bounce|autodiscover|autoconfig|mta-sts|smtp|imap|pop3?|mail|webmail)$/
 const policy = /^v\s*=\s*(?:spf|dkim|dmarc|tlsrpt|stsv|bimi)/i
+export const reportingPolicy = (domain: string) =>
+  "v=DMARC1; p=reject; rua=mailto:dmarc-reports@" + domain + ";"
 const dmarcOwner = /^OwnMX [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 
 function complete(group: Record<string, RecordRow>) {
@@ -74,7 +76,7 @@ export function mailInventory(
     if (
       host === "_dmarc" &&
       type === "TXT" &&
-      /^v=DMARC1;\s*p=reject;?$/i.test(value) &&
+      (/^v=DMARC1;\s*p=reject;?$/i.test(value) || value === reportingPolicy(domain)) &&
       !dmarc &&
       typeof comment === "string" &&
       dmarcOwner.test(comment)

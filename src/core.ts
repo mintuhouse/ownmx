@@ -10,6 +10,7 @@ export interface Alias {
   send_api: number
   send_smtp: number
   secret: string | null
+  expires_at: number | null
 }
 
 interface Statement {
@@ -55,7 +56,7 @@ export function managed(env: Env, address: string) {
 
 export async function lookup(env: Env, address: string) {
   if (!managed(env, address)) return null
-  return env.DB.prepare("SELECT * FROM aliases WHERE address = ?")
+  return env.DB.prepare("SELECT * FROM effective_aliases WHERE address = ?")
     .bind(address.toLowerCase())
     .first()
 }

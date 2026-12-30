@@ -3,9 +3,28 @@ import { $, btn, icon, esc, copyValue } from "./ui.js"
 const main = $("#main")
 const guide = "https://mintuhouse.github.io/ownmx/deploy.html#2-set-up-owner-sign-in"
 let workspace
+// A draft may survive one OAuth redirect in this tab. Keep the address out
+// of the login URL and never accept a destination or permission from a link.
+const draftKey = "ownmx:draft"
+const draft = location.hash.startsWith("#new=") ? location.hash.slice(0, 300) : ""
+if (draft) history.replaceState(null, "", location.pathname + location.search + "#aliases")
+function resumeDraft() {
+  try {
+    const saved = sessionStorage.getItem(draftKey)
+    sessionStorage.removeItem(draftKey)
+    if (!draft && location.hash === "#aliases" && saved) {
+      const { until, fragment } = JSON.parse(saved)
+      if (until > Date.now() && typeof fragment === "string") return fragment
+    }
+  } catch {
+    // Storage can be disabled.
+  }
+  return draft
+}
 
 async function api(path, method = "GET", body) {
   const headers = { "Content-Type": "application/json" }
+  if (path === "send" && method === "POST") headers["Idempotency-Key"] = crypto.randomUUID()
   const response = await fetch("/api/" + path, {
     method,
     headers,
@@ -51,6 +70,16 @@ function signInProblem() {
 }
 
 function login(message = "") {
+  if (!workspace && /^#new=mx-[a-f0-9]{16}@[a-z0-9.-]{3,253}$/.test(draft)) {
+    try {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({ fragment: draft, until: Date.now() + 600000 }),
+      )
+    } catch {
+      // The shortcut can be reopened after signing in.
+    }
+  }
   workspace?.clearSession()
   document.title = "Admin sign in · OwnMX"
   const problem = signInProblem() || message
@@ -130,7 +159,7 @@ main.addEventListener("click", (event) => {
 try {
   const data = await api("state")
   workspace = await import("./app.js")
-  workspace.start(data, api, login)
+  workspace.start(data, api, login, resumeDraft())
 } catch {
   if (!$(".login")) {
     main.innerHTML = `<section class="panel login"><h1>Couldn’t open OwnMX</h1>

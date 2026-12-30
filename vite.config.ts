@@ -76,7 +76,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["src/**/*.ts", "public/**/*.js", "docs/assets/*.js"],
+        files: ["src/**/*.ts", "public/**/*.js", "extension/*.js", "docs/assets/*.js"],
         rules: {
           "import/no-nodejs-modules": "error",
           "no-restricted-imports": [
@@ -128,7 +128,7 @@ export default defineConfig({
         },
       },
       {
-        files: ["public/**/*.js", "docs/assets/*.js"],
+        files: ["public/**/*.js", "extension/*.js", "docs/assets/*.js"],
         env: { browser: true },
         rules: { "no-alert": "error", "no-undef": "error" },
       },

@@ -163,10 +163,58 @@ function matches(record: Partial<Provenance>, rule: unknown) {
   )
 }
 
+type RoutingService = ReturnType<typeof cloudflare>
+export async function createWorkerRule(
+  service: RoutingService,
+  path: string,
+  rules: Record<string, unknown>[],
+  address: string,
+  worker: string,
+  operation: string,
+) {
+  const name = "OwnMX " + operation
+  const created = await service.post(path + "/rules", {
+    name,
+    enabled: true,
+    matchers: [{ type: "literal", field: "to", value: address }],
+    actions: [{ type: "worker", value: [worker] }],
+  })
+  if (
+    !isObject(created) ||
+    created.name !== name ||
+    indexRoutes([created], worker).routes.get(address) !== created
+  )
+    throw new Error("Unexpected rule")
+  const id = ruleId(created)
+  if (
+    !id ||
+    (created.source !== undefined && created.source !== "api") ||
+    rules.some((rule) => rule.id === id || rule.tag === id)
+  )
+    throw new Error("Unconfirmed rule identity")
+  return { rule_id: id, snapshot: snapshot(created) }
+}
+
+export async function removeWorkerRule(
+  service: RoutingService,
+  path: string,
+  record: { rule_id: string; snapshot: string | null },
+) {
+  // Re-read the exact provider ID immediately before deletion. Cloudflare
+  // does not expose a conditional delete for Email Routing rules.
+  const target = path + "/rules/" + record.rule_id
+  const current = await service.get(target)
+  if (!matches(record, current)) return false
+  const deleted = await service.remove(target)
+  if (!isObject(deleted) || ruleId(deleted) !== record.rule_id)
+    throw new Error("Unconfirmed deletion")
+  return true
+}
+
 async function domainAliases(env: Env, domain: string) {
   const { results } = await env.DB.prepare(
     `SELECT a.address, a.destinations, a.enabled, r.account_id, r.zone_id, r.worker, r.rule_id, r.snapshot
-     FROM aliases a LEFT JOIN route_ownership r ON a.address = r.address
+     FROM effective_aliases a LEFT JOIN route_ownership r ON a.address = r.address
      WHERE lower(substr(a.address,instr(a.address,'@')+1)) = ? ORDER BY a.address`,
   )
     .bind(domain)
@@ -223,7 +271,8 @@ export async function cloudflareRoute(
     const destinations = alias ? readDestinations(alias) : []
     if (destinations.some((d) => managed(env, d))) return error("Check forwarding loops.", 409)
 
-    const { get, post, remove, list, findZone, verifiedInboxes } = cloudflare(token)
+    const service = cloudflare(token)
+    const { get, list, findZone, verifiedInboxes } = service
     // Routing subdomains can have named rules on a parent zone. Inspect only
     // the nearest visible zone, never falling through an ambiguous response.
     let candidate = domain
@@ -349,14 +398,13 @@ export async function cloudflareRoute(
           409,
         )
       if (!forget && record.rule_id) {
-        // Re-read the exact provider ID immediately before deletion. Cloudflare
-        // does not expose a conditional delete for Email Routing rules.
-        const target = path + "/rules/" + record.rule_id
-        const current = await get(target)
-        if (!matches(record, current)) return error("The rule changed. Refresh and check it.", 409)
-        const deleted = await remove(target)
-        if (!isObject(deleted) || ruleId(deleted) !== record.rule_id)
-          throw new Error("Unconfirmed deletion")
+        if (
+          !(await removeWorkerRule(service, path, {
+            rule_id: record.rule_id,
+            snapshot: record.snapshot,
+          }))
+        )
+          return error("The rule changed. Refresh and check it.", 409)
       }
       const removed = await env.DB.prepare(
         "DELETE FROM route_ownership WHERE address=? AND operation=? AND rule_id IS ?",
@@ -372,35 +420,17 @@ export async function cloudflareRoute(
     const reserved = await env.DB.prepare(
       `INSERT INTO route_ownership(address,account_id,zone_id,worker,operation)
        SELECT address,?,?,?,? FROM aliases WHERE address=? AND enabled=1 AND destinations=?
+       AND (expires_at IS NULL OR expires_at > unixepoch())
        ON CONFLICT DO NOTHING`,
     )
       .bind(account, zone.id, worker, operation, address, alias.destinations)
       .run()
     if (!reserved.meta.changes) return error("The alias changed. Refresh and try again.", 409)
-    const name = "OwnMX " + operation
-    const created = await post(path + "/rules", {
-      name,
-      enabled: true,
-      matchers: [{ type: "literal", field: "to", value: address }],
-      actions: [{ type: "worker", value: [worker] }],
-    })
-    if (
-      !isObject(created) ||
-      created.name !== name ||
-      indexRoutes([created], worker).routes.get(address) !== created
-    )
-      throw new Error("Unexpected rule")
-    const id = ruleId(created)
-    if (
-      !id ||
-      (created.source !== undefined && created.source !== "api") ||
-      rules.some((rule) => rule.id === id || rule.tag === id)
-    )
-      throw new Error("Unconfirmed rule identity")
+    const created = await createWorkerRule(service, path, rules, address, worker, operation)
     const saved = await env.DB.prepare(
       "UPDATE route_ownership SET rule_id=?, snapshot=? WHERE address=? AND operation=? AND rule_id IS NULL",
     )
-      .bind(id, snapshot(created), address, operation)
+      .bind(created.rule_id, created.snapshot, address, operation)
       .run()
     if (!saved.meta.changes) throw new Error("Unconfirmed ownership")
     return json(connected, 201)
