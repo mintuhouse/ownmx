@@ -48,9 +48,29 @@ node scripts/recovery.mjs "$backup_dir/restored.sqlite" --routes "$backup_dir/ro
 
 Use a new output path. This file contains every saved alias and destination in the copy, its effective status and deadline, plus ordered inbound rules. Treat the addresses and patterns as private. Expiry uses the local clock. The export omits credentials, sending permissions, grants, provider rules, ownership records and history. Review the list against the domains you still manage. Recreate expired addresses as paused and verify each inbox before enabling mail. You can [test a copy of the plan offline](headless.md#check-a-routing-plan) before making changes. Keep the full backup for recovery.
 
+## Preview an upgrade
+
+The [Deploy button](deploy.md) creates a separate Git repository. To see what changed, use two local checkouts. Keep the private copy on its deployed commit and check out the release you want in a full clone of the public OwnMX repository. Check `git status` in both first. The preview compares committed snapshots only.
+
+From the **public checkout**, set `previous` to the full 40-character **upstream** commit used for your last installation. The private copy has its own commit IDs. If you don't know the previous upstream commit, compare the files manually instead of guessing from a release date.
+
+```sh
+previous=YOUR_PREVIOUS_UPSTREAM_COMMIT
+git rev-parse HEAD
+node scripts/upgrade-plan.mjs "$previous" ../my-private-copy
+```
+
+The command runs locally with Git and Node.js. It reads Git history and file identities, writes nothing and never calls Cloudflare. Confirm that `target` is the commit you intend to install.
+
+- Review `add`, `change` and `remove` on a private branch. These paths changed upstream and still match the old version in your copy. `alreadyUpdated` counts changes you already have.
+- Check `review` for template and workflow changes. Keep your populated `wrangler.toml` and apply relevant settings by hand. `conflicts` means a local edit or file collision needs attention.
+- `newMigrations` lists SQL files missing from the private commit. Check D1 separately. If `migrationConflict` is true, stop and compare migration names, order and contents. Never replace an applied migration.
+
+Exit `1` means conflicts, and `2` means the comparison failed. Exit `0` still requires reviewing the plan and backing up the database. Private-only changes outside the upstream update are omitted. The preview cannot detect uncommitted changes or verify the running deployment.
+
 ## Upgrade an existing copy
 
-1. Record the exact upstream revision you want. A button installation is an independent repository. Start a review branch in that private copy. Compare application files against the chosen revision and bring across the code, browser assets, scripts, lockfile and new migrations together. Preserve the populated `wrangler.toml`, especially the Worker name and database ID. Review template differences manually. Keep previews off the production database.
+1. Record the upstream revision and [preview the upgrade](#preview-an-upgrade). Start a review branch in your private copy. Bring across the code, browser assets, scripts, lockfile and new migrations together. Preserve the Worker name, database ID and sending restrictions. Keep previews off the production database.
 2. Run `npm test` and [the full project checks](https://github.com/mintuhouse/ownmx/blob/main/CONTRIBUTING.md) before release. Check the pending list with `wrangler d1 migrations list DB --remote --config "$config"`. Confirm the expected account, database and files. If a migration would break the current Worker, plan a coordinated maintenance window.
 3. For the button, review the build command and merge only when ready for the automatic deployment. For manual installs, apply `wrangler d1 migrations apply DB --remote --config "$config"`, then `wrangler deploy --config "$config" --keep-vars` after successful migration. Keep the hostname and binding unchanged. Follow the [identity migration checklist](cloudflare.md#upgrade-an-existing-installation) for older sign-in configurations.
 4. Run the [public verification](headless.md#verify-a-deployment), sign in and compare aliases, permissions, DMARC collection and **Aliases → Check routes** with your inventory. Confirm the cron schedule. Use a separate approved [delivery test](quickstart.md#test-both-directions) for inbox proof.

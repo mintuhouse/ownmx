@@ -4,7 +4,7 @@
 
 Use the button for a **new installation**. It sets up one Worker, the dashboard and a D1 database. You’ll register a private sign-in client once you know the Worker URL. Deploying leaves DNS, mail routes and existing inboxes alone.
 
-Already running OwnMX? Follow [Backups, upgrades and recovery](recovery.md) to update your existing copy and keep its database and credentials. For deployment without a connected Git repository, use the [manual quickstart](quickstart.md#deploy-on-cloudflare).
+Already running OwnMX? [Preview an upgrade](recovery.md#preview-an-upgrade) before updating your existing copy. For deployment without a connected Git repository, use the [manual quickstart](quickstart.md#deploy-on-cloudflare).
 
 ## 1. Create your copy
 
@@ -18,6 +18,8 @@ The [Cloudflare button](https://developers.cloudflare.com/workers/platform/deplo
 **GitHub authorization expired?** Check whether GitHub created a copy before retrying. Review [your user authorization](https://github.com/settings/apps/authorizations) and [the app’s repository access](https://github.com/settings/installations) separately. If Cloudflare offers **New GitHub connection**, authorize **Cloudflare Workers and Pages** and reopen the deploy button.
 
 If the warning persists, the [manual steps](quickstart.md#deploy-on-cloudflare) leave your GitHub connection alone. [Reinstall the app](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/#reinstall-the-cloudflare-github-app) only as a last resort because it can interrupt other builds. In our test, reauthorization alone failed. Reinstalling with the same selected repositories resolved the warning, and GitHub added the new copy automatically.
+
+Save the upstream commit used for the installation alongside your private copy’s commit. These can differ. The [upgrade preview](recovery.md#preview-an-upgrade) uses the upstream commit to distinguish your edits from new changes.
 
 ## 2. Set up owner sign-in
 
@@ -50,6 +52,19 @@ Open the Worker URL and choose **Sign in with Cloudflare → Domains → Review 
 Gmail and other mail clients need separate SMTP credentials. The button grants no sending permissions and creates no mail credentials. You can also [run the API without the dashboard](headless.md).
 
 If deployment stops at the database check, confirm you’re using the Cloudflare-created copy with a provisioned D1 database. The public template uses an empty UUID. `npm run deploy` targets only `wrangler.toml`. For a local `wrangler.jsonc` installation, use the manual commands instead.
+
+### Optional Worker sending
+
+For transactional mail from the Worker, you can add a [restricted Cloudflare binding](https://developers.cloudflare.com/email-service/configuration/send-bindings/) to the end of your **private** `wrangler.toml`. Replace both examples. Choose a sender on an enabled domain and a verified recipient for your first check.
+
+```toml
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["alerts@example.org"]
+allowed_destination_addresses = ["owner@example.net"]
+```
+
+Run `npm test` in the private copy before publishing. Keep the existing database binding and review the address lists on upgrades. After deployment, [enable API sending for the alias](manual.md#send-with-cloudflare-or-ses). For direct SMTP in Gmail, skip this binding.
 
 ## Clean up a trial installation
 
