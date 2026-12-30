@@ -38,23 +38,29 @@ async function dmarc(resolve, domain, parent) {
 }
 
 export async function checkDns(args, { resolveMx, resolveTxt } = dns) {
-  const [domain, parent, ...extra] = args.map((value) => value.toLowerCase())
+  const routingOnly = args.includes("--routing-only")
+  const names = args.filter((arg) => arg !== "--routing-only")
+  const [domain, parent, ...extra] = names.map((value) => value.toLowerCase())
   if (
+    args.length - names.length > 1 ||
     !domain ||
     !validDomain(domain) ||
     extra.length ||
     (parent !== undefined && (!validDomain(parent) || !domain.endsWith("." + parent)))
   )
-    throw new Error("Usage: node scripts/check-dns.mjs <sending-domain> [organizational-domain]")
+    throw new Error(
+      "Usage: node scripts/check-dns.mjs [--routing-only] <domain> [organizational-domain]",
+    )
   const bounce = "cf-bounce." + domain
-  const [routingMx, routingSpf, bounceMx, bounceSpf, dkimKey, policy] = await Promise.all([
+  const [routingMx, routingSpf, policy, bounceMx, bounceSpf, dkimKey] = await Promise.all([
     mx(resolveMx, domain),
     spf(resolveTxt, domain),
-    mx(resolveMx, bounce),
-    spf(resolveTxt, bounce),
-    dkim(resolveTxt, domain),
     dmarc(resolveTxt, domain, parent),
+    ...(routingOnly
+      ? []
+      : [mx(resolveMx, bounce), spf(resolveTxt, bounce), dkim(resolveTxt, domain)]),
   ])
+  if (routingOnly) return { domain, routingMx, routingSpf, dmarc: policy }
   return { domain, routingMx, routingSpf, bounceMx, bounceSpf, dkimKey, dmarc: policy }
 }
 if (import.meta.main) {

@@ -4,7 +4,7 @@ import { isObject, readText } from "../src/json.ts"
 import { advertisesReadOnly, cliSession, sessionHelp } from "./admin.mjs"
 import { checkDns } from "./check-dns.mjs"
 
-const usage = "Usage: node scripts/doctor.mjs [domain] [--json]"
+const usage = "Usage: node scripts/doctor.mjs [domain] [--sending=none|cloudflare|ses] [--json]"
 
 async function get(fetcher, url, token) {
   try {
@@ -14,7 +14,13 @@ async function get(fetcher, url, token) {
       signal: AbortSignal.timeout(10000),
       headers: token ? { Authorization: "Bearer " + token } : {},
     })
-    if (!response.ok) {
+    if (response.status === 503 && url.endsWith("/api/state")) {
+      const body = JSON.parse((await readText(response, 2048)) ?? "{}")
+      if (body?.setup === "owner" || body?.setup === "client")
+        return { status: 503, setup: body.setup }
+      return { status: 503 }
+    }
+    if (!response.ok || (!token && url.endsWith("/api/state"))) {
       await response.body?.cancel()
       return { status: response.status }
     }
@@ -130,22 +136,70 @@ async function discovery(add, origin, fetcher) {
     )
 }
 
-async function records(add, domain, dnsCheck) {
+function providers(domain, state, override) {
+  if (override) return new Set([override])
+  const sending = new Set()
+  if (Array.isArray(state?.aliases)) {
+    for (const alias of state.aliases) {
+      if (
+        alias?.enabled &&
+        (alias.sendApi || alias.sendSmtp) &&
+        typeof alias.address === "string" &&
+        alias.address.endsWith("@" + domain)
+      )
+        sending.add(alias.provider)
+    }
+  }
+  if (
+    Array.isArray(state?.mailSetups) &&
+    state.mailSetups.some((row) => row?.domain === domain && row.status === "active")
+  )
+    sending.add("cloudflare")
+  return sending
+}
+
+async function records(add, domain, dnsCheck, sending) {
   try {
-    const dns = await dnsCheck([domain])
-    const keys = ["routingMx", "routingSpf", "bounceMx", "bounceSpf", "dkimKey", "dmarc"]
-    const missing = keys.filter((key) => !dns[key])
+    const cloudflare = sending.has("cloudflare")
+    const dns = await dnsCheck(cloudflare ? [domain] : ["--routing-only", domain])
+    const missing = ["routingMx", "routingSpf"].filter((key) => !dns[key])
     if (missing.length)
       add(
         "next",
-        "DNS",
-        `Review ${missing.join(", ")}. Run node scripts/check-dns.mjs with the sending domain and optional organizational domain.`,
+        "Receiving DNS",
+        "Review " +
+          missing.join(", ") +
+          ". Confirm Cloudflare Email Routing is intended before changing existing records.",
       )
-    else
+    else add("ok", "Receiving DNS", "Cloudflare routing MX and SPF records found.")
+    if (!dns.dmarc)
       add(
-        "ok",
-        "DNS",
-        "Cloudflare MX, SPF, DKIM and DMARC records found. Check received headers for alignment.",
+        "next",
+        "DMARC",
+        "Check the policy on this domain or its organizational domain. Use scripts/check-dns.mjs --routing-only with both names to check inheritance.",
+      )
+    else add("ok", "DMARC", "Policy found. Check received headers for alignment.")
+    if (cloudflare) {
+      const absent = ["bounceMx", "bounceSpf", "dkimKey"].filter((key) => !dns[key])
+      if (absent.length)
+        add(
+          "next",
+          "Cloudflare sending",
+          "Review " + absent.join(", ") + " in Email Sending for this domain.",
+        )
+      else add("ok", "Cloudflare sending", "Cloudflare bounce MX, SPF and DKIM records found.")
+    }
+    if (sending.has("ses"))
+      add(
+        "info",
+        "SES sending",
+        "Check the verified identity, DKIM and any custom MAIL FROM in the SES region you use. This probe cannot verify SES records.",
+      )
+    if (!sending.size)
+      add(
+        "optional",
+        "Sending DNS",
+        "Direct SMTP settings are private to your mail app. Use --sending=cloudflare or --sending=ses for provider guidance.",
       )
   } catch {
     add("error", "DNS", "Lookup failed. Check the resolver and retry.")
@@ -158,11 +212,18 @@ export async function doctor(
 ) {
   const checks = []
   const add = (status, check, message) => checks.push({ status, check, message })
-  const [input, ...extra] = args.filter((arg) => arg !== "--json")
+  const modes = args.filter((arg) => arg.startsWith("--sending="))
+  const override = modes[0]?.slice("--sending=".length)
+  const [input, ...extra] = args.filter((arg) => arg !== "--json" && !arg.startsWith("--sending="))
   const domain = input?.toLowerCase()
   const origin = env.OWNMX_ORIGIN
   const token = cliSession(env)
-  if (extra.length || (domain !== undefined && !validDomain(domain))) {
+  if (
+    extra.length ||
+    (domain !== undefined && !validDomain(domain)) ||
+    modes.length > 1 ||
+    (override !== undefined && (!domain || !["none", "ses", "cloudflare"].includes(override)))
+  ) {
     add("error", "Arguments", usage)
     return checks
   }
@@ -181,7 +242,9 @@ export async function doctor(
       "Setup",
       "For a new installation run node scripts/init.mjs --help. For manual setup use wrangler.example.jsonc to configure the D1 binding and Cloudflare sign-in.",
     )
-  if (domain) await records(add, domain, dnsCheck)
+  const state = origin ? await get(fetcher, origin + "/api/state", token) : {}
+  if (domain)
+    await records(add, domain, dnsCheck, providers(domain, token ? state.data : null, override))
   else add("next", "DNS", "Pass a domain to check DNS and filter routing results.")
   if (!origin) {
     add(
@@ -197,20 +260,37 @@ export async function doctor(
     return checks
   }
   await discovery(add, origin, fetcher)
+  if ([0, 404, 503].includes(state.status) && !state.setup) {
+    add(
+      "error",
+      "Admin",
+      "Could not confirm sign-in status. Check the Worker URL and availability before changing credentials.",
+    )
+    return checks
+  }
+  if (state.status === 503) {
+    add(
+      "error",
+      "Admin",
+      state.setup === "owner"
+        ? "Find your Cloudflare user ID at " +
+            origin +
+            "/api/cloudflare/identify and set CF_ADMIN_ID before signing in."
+        : "Finish owner sign-in setup. Check CF_ACCOUNT_ID, CF_CLIENT_ID, CF_ADMIN_ORIGIN and SESSION_SECRET. See docs/deploy.md.",
+    )
+    return checks
+  }
   if (!token) {
     add(env.OWNMX_SESSION ? "error" : "next", "Admin", sessionHelp(origin))
     return checks
   }
-  const state = await get(fetcher, origin + "/api/state", token)
   if (!Array.isArray(state.data?.domains) || !Array.isArray(state.data.aliases)) {
     add(
       "error",
       "Admin",
       [401, 403].includes(state.status)
         ? sessionHelp(origin)
-        : state.status === 503
-          ? "Check Cloudflare OAuth settings and SESSION_SECRET on this Worker."
-          : "Check the Worker URL, D1 binding and migrations.",
+        : "Check the Worker URL, D1 binding and migrations.",
     )
     return checks
   }

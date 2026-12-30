@@ -144,7 +144,9 @@ test("doctor reports aggregate routing and event activity with strict request bo
   assert.match(output, /Event subscriptions 2 · Queued callbacks 1/)
   assert.match(output, /verified ChatGPT callback origin/)
   assert.doesNotMatch(output, /personal|private|sensitive|another/)
-  assert.deepEqual(config.dnsCalls, [[domain]])
+  assert.deepEqual(config.dnsCalls, [["--routing-only", domain]])
+  assert.match(output, /SES sending/)
+  assert.doesNotMatch(output, /bounceMx|bounceSpf|dkimKey/)
   assert.equal(config.calls.length, 5)
   for (const { url, path, options } of config.calls) {
     assert.equal(new URL(url).origin, origin)
@@ -229,7 +231,8 @@ test("a domain alone checks DNS without bypassing optional MCP configuration", a
     dnsCheck: async () => ({ routingMx: true, dkimKey: false }),
   })
   assert.equal(config.calls.length, 0)
-  assert.match(JSON.stringify(checks), /dkimKey/)
+  assert.doesNotMatch(JSON.stringify(checks), /dkimKey/)
+  assert.match(JSON.stringify(checks), /routingSpf/)
   assert.match(JSON.stringify(checks), /Deployment/)
 })
 
@@ -297,4 +300,61 @@ test("terminal callback failures are actionable without identifying subscribers"
   const checks = JSON.stringify(await doctor([domain], config))
   assert.match(checks, /3 failed notifications/)
   assert.doesNotMatch(checks, /private-grant/)
+})
+
+test("doctor selects sending DNS per domain and supports direct SMTP choices", async () => {
+  const active = { ...state, mailSetups: [{ domain, status: "active" }] }
+  const config = setup({ "/api/state": active })
+  const auto = JSON.stringify(await doctor([domain], config))
+  assert.match(auto, /Cloudflare sending/)
+  assert.match(auto, /SES sending/)
+  assert.deepEqual(config.dnsCalls, [[domain]])
+  const receiving = JSON.stringify(await doctor([domain, "--sending=none"], config))
+  assert.doesNotMatch(receiving, /Cloudflare sending|SES sending|Sending DNS/)
+  const direct = JSON.stringify(
+    await doctor(["--sending=cloudflare", domain], { ...config, env: {} }),
+  )
+  assert.match(direct, /Cloudflare sending/)
+  assert.doesNotMatch(direct, /SES sending/)
+  assert.deepEqual(config.dnsCalls, [[domain], ["--routing-only", domain], [domain]])
+})
+test("unknown sender flags stop before sending any credentials", async () => {
+  const config = setup()
+  const results = await Promise.all(
+    [
+      [domain, "--sending=unknown"],
+      ["--sending=ses"],
+      [domain, "--sending=ses", "--sending=none"],
+    ].map((args) => doctor(args, config)),
+  )
+  assert.ok(results.every((rows) => rows[0].status === "error"))
+  assert.equal(config.calls.length, 0)
+  assert.equal(config.dnsCalls.length, 0)
+})
+test("doctor gives sign-in instructions before a CLI session exists and hides server detail", async () => {
+  const config = setup()
+  const status = async (step) => {
+    const checks = await doctor([], {
+      ...config,
+      env: { OWNMX_ORIGIN: origin },
+      fetcher: async (url, options) => {
+        assert.ok(!options.headers.Authorization)
+        if (url.endsWith("/api/state"))
+          return Response.json({ setup: step, error: privateAlias }, { status: 503 })
+        return config.fetcher(url, options)
+      },
+    })
+    assert.doesNotMatch(JSON.stringify(checks), /personal|sensitive/)
+    return checks.at(-1).message
+  }
+  assert.match(await status("owner"), /cloudflare\/identify.*CF_ADMIN_ID/)
+  assert.match(await status("client"), /CF_CLIENT_ID/)
+})
+
+test("unrelated provider outages do not trigger sign-in reconfiguration", async () => {
+  const config = setup({ "/api/state": 503 })
+  const result = await doctor([], { ...config, env: { OWNMX_ORIGIN: origin } })
+  assert.equal(result.at(-1).status, "error")
+  assert.match(result.at(-1).message, /availability/)
+  assert.doesNotMatch(JSON.stringify(result), /CF_ADMIN_ID|CF_CLIENT_ID|sensitive/)
 })

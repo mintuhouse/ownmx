@@ -152,6 +152,22 @@ For compatibility, migrated aliases with a provider and new `create` requests wi
 
 If the send API returns HTTP 502 with `outcome` set to `unknown`, check the provider’s log and the recipient inbox before retrying. A `suppressed` outcome means Cloudflare blocked submission.
 
+## Diagnose a deployment
+
+Set `OWNMX_ORIGIN` to your HTTPS Worker origin. Even before you have a CLI session, `node scripts/doctor.mjs` checks the sign-in setup and points you to owner ID lookup if needed. With a session and domain, it also checks routing, recent events, enabled Worker senders and active automatic setups.
+
+For direct SMTP clients, specify the provider yourself. These options change the DNS checks only. They leave the Worker, sending permissions and mail client alone.
+
+```sh
+node scripts/doctor.mjs example.com --sending=none
+node scripts/doctor.mjs example.com --sending=ses
+node scripts/doctor.mjs example.com --sending=cloudflare --json
+```
+
+All three check Cloudflare routing MX, SPF and the domain’s DMARC policy. Only Cloudflare sending needs the `cf-bounce` lookups. SES users should review the verified identity, DKIM and any custom MAIL FROM records in their SES region. The script cannot read those settings. Without a session or an explicit choice, the probe skips sending records.
+
+For DNS alone, run `node scripts/check-dns.mjs --routing-only mail.example.com example.com`. The optional second domain lets you check an inherited policy. Omit `--routing-only` for the complete Cloudflare check.
+
 ## Public DNS checks
 
 Run `ownmx_admin dns example.com` or use authenticated `GET /api/dns?domain=example.com` for one managed domain. This reads public DNS through [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/). Only record names and types go to the resolver. The response contains the selected domain and six summaries.

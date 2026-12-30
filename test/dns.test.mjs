@@ -41,6 +41,44 @@ test("DNS probe joins TXT chunks and distinguishes inherited and exact DMARC pol
   assert.deepEqual(exact.dmarc, { inherited: false, policy: "reject" })
 })
 
+test("routing-only probes skip all sending lookups and still check an optional parent", async (t) => {
+  async function probe(args, inherited) {
+    const records = resolver()
+    const mx = t.mock.method(records, "resolveMx")
+    const txt = t.mock.method(records, "resolveTxt")
+    assert.deepEqual(await checkDns(args, records), {
+      domain: names[0],
+      routingMx: true,
+      routingSpf: true,
+      dmarc: inherited ? { inherited: true, policy: "quarantine" } : null,
+    })
+    assert.deepEqual(
+      mx.mock.calls.map((call) => call.arguments[0]),
+      [names[0]],
+    )
+    const expected = [names[0], dmarc]
+    if (inherited) expected.push("_dmarc.example.org")
+    assert.deepEqual(
+      txt.mock.calls.map((call) => String(call.arguments[0])).toSorted(),
+      expected.toSorted(),
+    )
+  }
+  await probe(["--routing-only", ...names], true)
+  await probe([...names, "--routing-only"], true)
+  await probe([names[0], "--routing-only"], false)
+})
+
+test("unknown or duplicate DNS flags fail before contacting the resolver", async (t) => {
+  const records = resolver()
+  const mx = t.mock.method(records, "resolveMx")
+  const txt = t.mock.method(records, "resolveTxt")
+  await assert.rejects(checkDns(["--unknown", names[0]], records), /Usage/)
+  await assert.rejects(checkDns([names[0], "--routing-only", "--unknown"], records), /Usage/)
+  await assert.rejects(checkDns(["--routing-only", ...names, "--routing-only"], records), /Usage/)
+  assert.equal(mx.mock.callCount(), 0)
+  assert.equal(txt.mock.callCount(), 0)
+})
+
 test("DNS probe flags duplicate SPF and DMARC, revoked keys, wrong MX and unreachable includes", async () => {
   const records = resolver({
     [names[0]]: [policy, policy],
