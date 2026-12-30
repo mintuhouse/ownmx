@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { clientSettings, workerTest } from "../public/setup.js"
+import { clientSettings, workerTest, sendTest } from "../public/setup.js"
 
 test("Gmail security matches the selected provider and SMTP port", () => {
   for (const provider of ["cloudflare", "ses"]) {
@@ -46,4 +46,48 @@ test("each Worker test gets a searchable subject within the API limit", (t) => {
   assert.ok(Buffer.byteLength(message.subject) <= 45)
   assert.notEqual(message.subject, workerTest(from, to).subject)
   assert.match(message.text, /Worker API.*direct SMTP/)
+})
+
+test("test sends preserve the search subject on uncertain responses without a second submission", async (t) => {
+  const message = workerTest("hello@example.org", "inbox@example.net")
+  const subject = message.subject
+  await Promise.all(
+    [
+      new TypeError("network"),
+      new DOMException("timeout", "TimeoutError"),
+      Object.assign(new Error("unconfirmed"), { status: 502 }),
+      Object.assign(new Error("request timed out"), { status: 408 }),
+      {},
+    ].map(async (response) => {
+      const api = t.mock.fn(async () => {
+        if (response instanceof Error) throw response
+        return response
+      })
+      const result = await sendTest(api, message)
+      assert.equal(result.title, "Delivery unknown")
+      assert.match(result.help, /duplicate/)
+      assert.equal(message.subject, subject)
+      assert.equal(api.mock.callCount(), 1)
+      assert.deepEqual(api.mock.calls[0].arguments, ["send", "POST", message])
+    }),
+  )
+  assert.match((await sendTest(async () => ({ accepted: true }), message)).title, /accepted/)
+  const blocked = Object.assign(new Error("See suppressions"), {
+    status: 502,
+    outcome: "suppressed",
+  })
+  assert.equal(
+    (
+      await sendTest(async () => {
+        throw blocked
+      }, message)
+    ).help,
+    blocked.message,
+  )
+  await assert.rejects(
+    sendTest(async () => {
+      throw Object.assign(new Error("Check recipient"), { status: 400 })
+    }, message),
+    /Check recipient/,
+  )
 })

@@ -44,11 +44,14 @@ ownmx_admin() {
 node scripts/doctor.mjs example.com
 ownmx_admin state
 ownmx_admin dns example.com
+ownmx_admin dmarc example.com
 ownmx_admin events name=mail.failed limit=10
 ownmx_admin grants
 ```
 
 A session lasts at most 15 minutes. Signing out of the browser leaves the CLI session active until it expires. It cannot refresh itself. For a new session, repeat browser approval and the hidden prompt. Run `unset OWNMX_SESSION` when finished. Keep the server-only `SESSION_SECRET` out of client commands, scripts and environment files used for CLI access.
+
+The read-only `dmarc` command returns the [collector status and recent reports](dmarc.md#headless-access). Its output can contain source IPs. Keep it private.
 
 The client returns one JSON object on stdout. A nonzero exit means the request failed. `state` includes forwarding addresses, so keep its output private. All write commands take one JSON object on stdin and make one request, with no automatic retries. This example creates a forwarding-only alias on a test domain you control. Verify the destination and [connect its incoming route](cloudflare.md#connect-the-first-address) separately.
 
@@ -91,6 +94,8 @@ JSON
 
 For compatibility, migrated aliases with a provider and new `create` requests with a provider that omit **both** flags allow both channels. Supplying just one flag during creation leaves the other off. On `update`, omitted flags keep their stored values unless you remove the provider, which clears both. The `permissions` command always requires both booleans. Check `state` for the flags and `hasPassword`, then run `node scripts/doctor.mjs example.com` to check provider and listener setup.
 
+If the send API returns HTTP 502 with `outcome` set to `unknown`, check the provider’s log and the recipient inbox before retrying. A `suppressed` outcome means Cloudflare blocked submission.
+
 ## Public DNS checks
 
 Run `ownmx_admin dns example.com` or use authenticated `GET /api/dns?domain=example.com` for one managed domain. This reads public DNS through [Cloudflare DNS over HTTPS](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/). Only record names and types go to the resolver. The response contains the selected domain and six summaries.
@@ -121,9 +126,11 @@ ownmx_admin create-rule <<'JSON'
 JSON
 ownmx_admin rules example.com
 ownmx_admin resolve hello+orders@example.com
+ownmx_admin preview-delete hello@example.com
 ```
 
 - `GET /api/rules?domain=example.com` lists rules in evaluation order. `GET /api/resolve?address=hello%2Borders%40example.com` returns the match type, winning pattern when applicable, target and enabled state. A detected forwarding loop adds `"blocked":"loop"`. Encode literal plus signs as `%2B`.
+- Before deleting an exact alias, call `GET /api/resolve?address=hello%40example.com&preview=delete`. Compare `before` and `after`. The preview excludes every rule that deletion would remove and lists each kind and pattern in `removedRules`. If `requiresDisconnect` is true, review the managed route or domain in **Setup** before removing the alias. The preview assumes mail reaches the Worker and reflects the rules at the time of the check. If a catch-all would receive mail you want to reject, keep the alias paused. An address without an exact alias returns 404.
 - `POST /api/rules` creates a rule and returns its numeric ID. Other choices include `"kind":"regex","pattern":"(sales|orders)-[0-9]+"` and `"kind":"catchall","pattern":"*"`. Supply an integer priority even for the catch-all, which always runs last.
 - `update-rule` uses `PUT /api/rules` with the complete object and its numeric `id`. Set `enabled` to false to skip a rule. `delete-rule` uses `DELETE /api/rules` with only `domain` and `id`. Deleting the target alias also deletes its rules.
 

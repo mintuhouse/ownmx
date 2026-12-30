@@ -442,3 +442,67 @@ test("Cloudflare fails closed on provider errors, malformed rules and incomplete
   assert.equal((await check("POST")).status, 502)
   assert.equal(writes.length, 0)
 })
+
+test("check all exact routes shares a single scoped inventory without disclosing destinations", async (t) => {
+  const { env, check, mock, queries, rules, writes } = await setup(t)
+  assert.equal((await check("POST")).status, 201)
+  await Promise.all(
+    ["unverified", "conflict", "external", "paused", "loop", "elsewhere"].map((name) => {
+      const to =
+        name === "loop" ? address : name === "unverified" ? "new@example.net" : "inbox@example.net"
+      return env.DB.prepare("INSERT INTO aliases(address,destinations,enabled) VALUES(?,?,?)")
+        .bind(
+          name + "@" + (name === "elsewhere" ? "example.org" : domain),
+          JSON.stringify([to]),
+          Number(name !== "paused"),
+        )
+        .run()
+    }),
+  )
+  for (const name of ["conflict", "external"])
+    rules[1].push({
+      ...rule,
+      enabled: name === "external",
+      matchers: [{ type: "literal", field: "to", value: name + "@" + domain }],
+    })
+  const batch = async (
+    method = "GET",
+    query = "?domain=" + domain,
+    granted = scopes.slice(0, -1),
+  ) =>
+    cloudflareRoute(
+      new Request(origin + "/api/cloudflare/route" + query, { method, headers: { origin } }),
+      env,
+      "delegated",
+      granted,
+    )
+  const before = mock.mock.callCount()
+  const result = await (await batch()).json()
+  assert.equal(mock.mock.callCount() - before, 6)
+  assert.equal(queries.length, 2)
+  assert.equal(result.checks.length, 6)
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /example.net|elsewhere|snapshot|secret|operation|zone_id|rule_id|destinations/,
+  )
+  const find = (name) => result.checks.find((row) => row.address === name + "@" + domain)
+  assert.equal(find("sales").ownership, "managed")
+  assert.equal(find("unverified").verified, false)
+  assert.equal(find("conflict").ownership, "conflict")
+  assert.equal(find("external").ownership, "external")
+  assert.equal(find("paused").enabled, false)
+  assert.equal(find("loop").loop, true)
+  assert.equal(find("loop").ownership, "empty")
+  rules[1][0].name = "externally changed"
+  assert.equal(
+    (await (await batch()).json()).checks.find((row) => row.address === address).ownership,
+    "changed",
+  )
+  assert.equal((await batch("GET", "?domain=example.org")).status, 400)
+  assert.equal((await batch("GET", "?domain=" + domain + "&address=" + address)).status, 400)
+  assert.equal((await batch("GET", "?domain=" + domain, scopes.slice(0, 3))).status, 403)
+  assert.equal((await batch("DELETE", "?domain=" + domain, scopes)).status, 400)
+  rules[1].push({})
+  assert.equal((await batch()).status, 502)
+  assert.equal(writes.length, 1)
+})

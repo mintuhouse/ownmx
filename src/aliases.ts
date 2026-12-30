@@ -93,8 +93,15 @@ export async function aliasesApi(request: Request, pathname: string, env: Env, c
       )
       return json({ accepted: true }, 202)
     } catch (failure) {
-      if (failure instanceof SuppressedAddress) return error(failure.message, 502)
-      return error("Submission failed. Check the provider logs before retrying.", 502)
+      if (failure instanceof SuppressedAddress)
+        return json({ error: failure.message, outcome: "suppressed" }, 502)
+      return json(
+        {
+          error: "Submission unconfirmed. Check the provider logs before retrying.",
+          outcome: "unknown",
+        },
+        502,
+      )
     }
   }
   return error("Not found.", 404)

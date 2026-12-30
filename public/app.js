@@ -339,7 +339,7 @@ async function change(method, body, message) {
   }
   if (term !== undefined && method !== "POST" && page === "aliases" && $("#search")) {
     $("#search").value = term
-    $("#filter").value = filter
+    if (filter !== "Needs review") $("#filter").value = filter
     $("#filter").dispatchEvent(new Event("change"))
   }
   notify(message)
@@ -445,7 +445,7 @@ document.addEventListener("click", async (event) => {
         break
       case "toggle":
       case "delete":
-        confirmAlias(action, a, mailSetup(domain), change)
+        await confirmAlias(action, a, mailSetup(domain), change, api)
         break
       case "issue":
       case "revoke":

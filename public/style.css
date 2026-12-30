@@ -394,6 +394,37 @@ body:not(.workspace) .guide:hover {
   font-size: 13px;
   font-weight: 550;
 }
+.route:has(.route-result) {
+  padding-block: 9px;
+  row-gap: 0;
+}
+.route-result {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: normal;
+  text-align: left;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.route-result[data-issue] {
+  color: #924600;
+}
+#check-routes {
+  margin-left: auto;
+}
+.tools:has(#check-routes) .primary {
+  margin-left: 0;
+}
+.tools:has(#check-routes) .search {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+#route-summary:not(:empty) {
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
 .route:hover {
   background: #f9fafc;
 }
@@ -906,8 +937,9 @@ dt {
   .search {
     width: 100%;
   }
+  .tools:has(#check-routes) .search,
   .tools:has(#refresh-zones) .search {
-    flex: 1;
+    flex: 1 1 100%;
     min-width: 0;
   }
   .labels,

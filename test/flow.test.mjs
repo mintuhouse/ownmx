@@ -11,6 +11,7 @@ import {
   eventCounts,
   eventAdvice,
   routeCheck,
+  routeSummary,
   routePresentation,
   parseTargets,
 } from "../public/flow.js"
@@ -195,4 +196,34 @@ test("event guidance separates provider acceptance, partial sends and loop prote
   assert.match(eventAdvice(event("blocked_loop_regex", 2)), /forwarding loop/)
   assert.match(eventAdvice(event("forward_wildcard", 1)), /duplicates/)
   assert.equal(routeCheck(alias, [event("forward", 1)]).help, eventAdvice(event("forward", 1)))
+})
+
+test("route summaries keep local state, exact routing and verification distinct", () => {
+  const check = { enabled: true, verified: true, route: "connected", ownership: "managed" }
+  const report = { routing: true }
+  const summary = (changes, info = report) => routeSummary(alias, { ...check, ...changes }, info)
+  assert.equal(summary({}).issue, false)
+  assert.match(summary({ ownership: "external" }).label, /External/)
+  for (const [change, expected] of [
+    [{ loop: true }, /loop/],
+    [{ verified: false }, /Verify/],
+    [{ route: "missing" }, /exact/],
+    [{ route: "conflict" }, /Conflicting/],
+    [{ ownership: "changed" }, /changed/],
+    [{ enabled: false }, /Refresh/],
+  ]) {
+    assert.equal(summary(change).issue, true)
+    assert.match(summary(change).label, expected)
+  }
+  assert.equal(summary({}, { routing: false }).issue, true)
+  assert.equal(summary({}, { routing: true, parentZone: "example.org" }).issue, true)
+  assert.equal(
+    routeSummary(alias, check, report, { address: alias.address, status: "pending" }).issue,
+    true,
+  )
+  assert.equal(routeSummary(alias, null, report).issue, true)
+  assert.match(
+    routeSummary({ ...alias, enabled: false }, { ...check, enabled: false }, report).label,
+    /Paused/,
+  )
 })

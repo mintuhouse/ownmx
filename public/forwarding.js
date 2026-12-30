@@ -1,5 +1,5 @@
-import { $, dialog, preview, btn, esc, icon, notify, badge, modal } from "./ui.js"
-import { routeCheck, routePresentation } from "./flow.js"
+import { $, dialog, preview, btn, esc, icon, notify, badge, modal, copyValue } from "./ui.js"
+import { forwardingTest, routeCheck, routePresentation } from "./flow.js"
 import { providerGuide, dnsPanel } from "./providers.js"
 import { mailPanel } from "./domains.js"
 function selectedAlias(aliases, focused) {
@@ -59,7 +59,7 @@ export function showGuide(content, view) {
   dnsPanel($(".dns-panel"), view)
   $("#route-choice")?.addEventListener("change", (e) => guideFor(byAddress(e.target.value)))
   if (delegated) routeControls(a, $("#route-step"), view.api, setup)
-  else if (a) void evidence(a, $("#evidence"), view.api)
+  else if (a) evidence(a, $("#evidence"), view.api)
 }
 
 function mark(section, done, number) {
@@ -105,7 +105,7 @@ function routeControls(a, step, api, setup) {
       const status = await api(path + (action === "forget" ? "&action=forget" : ""), method)
       if (!step.isConnected) return
       const view = routePresentation(status, a.enabled)
-      void evidence(a, test, api, { status, setup })
+      evidence(a, test, api, { status, setup })
       mark(inbox, status.verified, "2")
       inbox.querySelector("h3").textContent = status.verified
         ? "Inboxes verified"
@@ -156,7 +156,7 @@ function routeControls(a, step, api, setup) {
         )
     } catch (error) {
       if (!step.isConnected) return
-      void evidence(a, test, api, { status: null, setup })
+      evidence(a, test, api, { status: null, setup })
       message.innerHTML = badge("Unknown") + " " + esc(error.message)
       inbox.querySelector("p").textContent = "Verification unavailable. Recheck Cloudflare."
       inbox.querySelector("a").hidden = false
@@ -177,59 +177,76 @@ function checking(target, text) {
   return target.firstElementChild
 }
 
-function showEvidence(target, result) {
-  const passed = result.kind === "observed"
-  const action =
-    result.kind === "paused"
-      ? btn("toggle", "Activate alias")
-      : result.kind === "blocked"
-        ? ""
-        : '<button type="button" data-refresh-test>Refresh</button>'
-  target.innerHTML = `<b class="${passed ? "done" : ""}">${passed ? icon("check") : "4"}</b><div>
-    <h3 class="${result.kind === "failed" ? "red" : ""}">${result.timestamp ? "Latest attempt · " : ""}${esc(result.title)}</h3>
-    <p>${result.timestamp ? esc(new Date(result.timestamp).toLocaleString()) + " · " : ""}${esc(result.help)}</p>
-    ${btn("alias-activity", "Review activity", "link")}</div>${action}`
-}
-
-async function evidence(a, target, api, checks) {
-  const next = routeCheck(a, [], checks)
-  if (next.kind !== "waiting") {
-    showEvidence(target, next)
-    return
-  }
-  const pending = checking(target, "Checking recent activity…")
-  try {
-    const pageData = await api("events?" + new URLSearchParams({ alias: a.address, limit: 50 }))
-    // A route recheck may have replaced this step while events were loading.
-    if (!pending.isConnected) return
-    const result = routeCheck(a, pageData.events)
-    if (result.timestamp && !checks) {
-      const step = $("#route-step")
-      mark(step, true, "3")
-      step.querySelector("h3").textContent = "Incoming mail reached OwnMX"
-      step.querySelector("p").textContent =
-        "This Worker received mail for " +
-        a.address +
-        ". Keep the existing Cloudflare address rule."
-      if (result.kind === "observed") {
-        const first = $("#inbox-step")
-        mark(first, true, "2")
-        first.querySelector("h3").textContent = "Forwarding accepted"
-        first.querySelector("p").textContent =
-          "Cloudflare accepted the last forward to each configured destination. Confirm inbox placement with the recipient."
-      }
-    }
-    showEvidence(target, result)
-  } catch {
-    if (!pending.isConnected) return
-    showEvidence(target, {
-      title: "Activity unavailable",
-      help: "Check the inbox before resending. Refresh to try loading activity again.",
+function evidence(alias, target, api, checks) {
+  // A recheck, disconnect or alias switch replaces this step and ends the test.
+  function show({ result, subject, after }) {
+    const run = subject ? { subject, after } : undefined
+    const confirmed = result.kind === "confirmed"
+    const observed = result.kind === "observed"
+    const waiting = result.kind === "waiting" && run
+    const title = waiting ? "Waiting for a new forward" : result.title
+    const instructions = preview
+      ? "Simulate a forward here. No mail will be sent."
+      : "Send from a different mailbox to " + alias.address + " with this subject, then refresh."
+    const help = observed
+      ? "This could be unrelated mail. Check for the exact subject in every inbox."
+      : waiting
+        ? instructions
+        : result.help
+    const canTest = !["blocked", "paused"].includes(result.kind)
+    const label = run ? "Refresh" : "Start test"
+    target.innerHTML = `<b class="${confirmed ? "done" : ""}">${confirmed ? icon("check") : "4"}</b>
+      <div><h3 class="${result.kind === "failed" ? "red" : ""}">${result.timestamp ? "Latest attempt · " : ""}${esc(title)}</h3>
+        <p>${result.timestamp ? esc(new Date(result.timestamp).toLocaleString()) + " · " : ""}${esc(help)}</p>
+        ${run ? `<p>Subject <strong>${esc(subject)}</strong></p>` : ""}
+        <div class="route-controls">
+          ${observed ? btn("confirm-inbox", preview ? "Simulate receipt" : "Found in every inbox", "primary") : ""}
+          ${run && preview && !observed ? btn("simulate-forward", "Simulate forward") : ""}
+          ${run ? btn("copy-subject", "Copy subject") : ""}
+          ${btn("alias-activity", "Review activity", "link")}
+        </div>
+      </div>${canTest ? btn("check-inbox", label) : result.kind === "paused" ? btn("toggle", "Activate alias") : ""}`
+    target.querySelector('[data-do="copy-subject"]')?.addEventListener("click", (event) => {
+      copyValue(event.currentTarget, subject).catch((error) => notify(error.message))
     })
+    target.querySelector('[data-do="simulate-forward"]')?.addEventListener("click", () => {
+      const data = {
+        alias: alias.address,
+        action: "forward",
+        succeeded: alias.destinations.length,
+        failed: 0,
+      }
+      show({ ...run, result: routeCheck(alias, [{ data, timestamp: new Date().toISOString() }]) })
+    })
+    target.querySelector('[data-do="confirm-inbox"]')?.addEventListener("click", () => {
+      show({
+        result: {
+          kind: "confirmed",
+          title: preview ? "Simulated receipt" : "Receipt confirmed by you",
+          help: subject + " · This check lasts until you leave Setup or recheck the route.",
+        },
+      })
+    })
+    target.querySelector('[data-do="check-inbox"]')?.addEventListener("click", async () => {
+      const pending = checking(target, "Checking recent activity…")
+      try {
+        const next = await forwardingTest(api, alias, run)
+        if (pending.isConnected) show(next)
+      } catch {
+        if (pending.isConnected)
+          show({
+            ...run,
+            result: {
+              title: "Activity unavailable",
+              help: run
+                ? "Check the inbox before resending. Refresh to try again."
+                : "Try starting the test again.",
+            },
+          })
+      }
+    })
+    if (document.activeElement === document.body && (run || confirmed))
+      target.querySelector('[data-do="check-inbox"]')?.focus({ preventScroll: true })
   }
-  target.querySelector("[data-refresh-test]").addEventListener("click", async () => {
-    await evidence(a, target, api, checks)
-    if (document.activeElement === document.body)
-      target.querySelector("[data-refresh-test]")?.focus({ preventScroll: true })
-  })
+  show({ result: routeCheck(alias, [], checks) })
 }

@@ -87,9 +87,17 @@ export async function cloudflareCatchall(
   }
 }
 
-function routeState(rules: Record<string, unknown>[], address: string, worker: string) {
-  let found: Record<string, unknown> | undefined
+// One pass over a complete provider inventory, even when checking every alias.
+function indexRoutes(rules: Record<string, unknown>[], worker: string) {
+  const routes = new Map<string, Record<string, unknown> | "conflict">()
+  const ids = new Set<string>()
+  const duplicates = new Set<string>()
   for (const rule of rules) {
+    for (const id of new Set([rule.id, rule.tag])) {
+      if (typeof id !== "string") continue
+      if (ids.has(id)) duplicates.add(id)
+      ids.add(id)
+    }
     const { matchers, actions } = rule
     if (!Array.isArray(matchers) || !matchers.length || !matchers.every(isObject))
       throw new Error("Invalid rule")
@@ -97,9 +105,9 @@ function routeState(rules: Record<string, unknown>[], address: string, worker: s
       if (matcher.type === "all") continue
       if (matcher.type !== "literal" || matcher.field !== "to" || typeof matcher.value !== "string")
         throw new Error("Invalid matcher")
-      if (matcher.value.toLowerCase() !== address) continue
+      const address = matcher.value.toLowerCase()
       if (
-        found ||
+        routes.has(address) ||
         rule.enabled !== true ||
         matchers.length !== 1 ||
         !Array.isArray(actions) ||
@@ -110,11 +118,11 @@ function routeState(rules: Record<string, unknown>[], address: string, worker: s
         actions[0].value.length !== 1 ||
         actions[0].value[0] !== worker
       )
-        return "conflict"
-      found = rule
+        routes.set(address, "conflict")
+      else routes.set(address, rule)
     }
   }
-  return found ?? "missing"
+  return { routes, duplicates }
 }
 
 interface Provenance {
@@ -146,13 +154,24 @@ export function snapshot(rule: Record<string, unknown>) {
   )
 }
 
-function matches(record: Provenance, rule: unknown) {
+function matches(record: Partial<Provenance>, rule: unknown) {
   return (
     isObject(rule) &&
     !!record.rule_id &&
     ruleId(rule) === record.rule_id &&
     snapshot(rule) === record.snapshot
   )
+}
+
+async function domainAliases(env: Env, domain: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT a.address, a.destinations, a.enabled, r.account_id, r.zone_id, r.worker, r.rule_id, r.snapshot
+     FROM aliases a LEFT JOIN route_ownership r ON a.address = r.address
+     WHERE lower(substr(a.address,instr(a.address,'@')+1)) = ? ORDER BY a.address`,
+  )
+    .bind(domain)
+    .all<{ address: string; destinations: string; enabled: number } & Partial<Provenance>>()
+  return results
 }
 
 export async function cloudflareRoute(
@@ -181,7 +200,14 @@ export async function cloudflareRoute(
     return error("Use the workers.dev URL and configure CF_ACCOUNT_ID.", 400)
   const address = url.searchParams.get("address")?.toLowerCase() ?? ""
   const forget = request.method === "POST" && url.searchParams.get("action") === "forget"
-  if (url.searchParams.size !== (forget ? 2 : 1) || !managed(env, address))
+  const batch = !write && url.searchParams.has("domain")
+  const domain = batch
+    ? (url.searchParams.get("domain")?.toLowerCase() ?? "")
+    : address.slice(address.indexOf("@") + 1)
+  if (
+    url.searchParams.size !== (forget ? 2 : 1) ||
+    (batch ? !domains(env).includes(domain) : !managed(env, address))
+  )
     return error("Select one managed alias.", 400)
 
   try {
@@ -192,12 +218,11 @@ export async function cloudflareRoute(
       if (setup && (!setupLease || setup.lease !== setupLease))
         return error("Use Disconnect email in Domains for the first route.", 409)
     }
-    const alias = await lookup(env, address)
-    if (!alias) return error("Alias not found.", 404)
-    const destinations = readDestinations(alias)
+    const alias = batch ? null : await lookup(env, address)
+    if (!batch && !alias) return error("Alias not found.", 404)
+    const destinations = alias ? readDestinations(alias) : []
     if (destinations.some((d) => managed(env, d))) return error("Check forwarding loops.", 409)
 
-    const domain = address.slice(address.indexOf("@") + 1)
     const { get, post, remove, list, findZone, verifiedInboxes } = cloudflare(token)
     // Routing subdomains can have named rules on a parent zone. Inspect only
     // the nearest visible zone, never falling through an ambiguous response.
@@ -214,22 +239,68 @@ export async function cloudflareRoute(
     if (!zone)
       return error("No matching Cloudflare zone. Configure subdomain routes manually.", 409)
 
-    const { path } = zone
-    const [settings, inboxes, rules, record] = await Promise.all([
+    const { path, id: zoneId } = zone
+    const [settings, inboxes, rules, record, aliases] = await Promise.all([
       get(path),
       verifiedInboxes(account),
       list(path + "/rules"),
-      env.DB.prepare(
-        "SELECT *, created_at <= unixepoch()-60 AS stale FROM route_ownership WHERE address=?",
-      )
-        .bind(address)
-        .first<Provenance>(),
+      batch
+        ? null
+        : env.DB.prepare(
+            "SELECT *, created_at <= unixepoch()-60 AS stale FROM route_ownership WHERE address=?",
+          )
+            .bind(address)
+            .first<Provenance>(),
+      batch ? domainAliases(env, domain) : null,
     ])
     const routing = ready(zone.active, settings)
-    const verified = destinations.every((d) => inboxes.has(d.toLowerCase()))
-    const match = routeState(rules, address, worker)
-    const route = typeof match === "string" ? match : "connected"
     const direct = candidate === domain
+    const { routes, duplicates } = indexRoutes(rules, worker)
+    function inspect(name: string, targets: string[], saved?: Partial<Provenance> | null) {
+      const verified = targets.every((d) => inboxes.has(d.toLowerCase()))
+      const match = routes.get(name) ?? "missing"
+      const route = typeof match === "string" ? match : "connected"
+      const sameScope =
+        direct &&
+        !!saved &&
+        saved.account_id === account &&
+        saved.zone_id === zoneId &&
+        saved.worker === worker
+      const unchanged =
+        sameScope && !!saved.rule_id && !duplicates.has(saved.rule_id) && matches(saved, match)
+      const ownership = saved
+        ? unchanged
+          ? "managed"
+          : "changed"
+        : route === "connected"
+          ? "external"
+          : route === "missing"
+            ? "empty"
+            : "conflict"
+      return { verified, route, sameScope, unchanged, ownership }
+    }
+    if (aliases) {
+      const selected = new Set(domains(env))
+      const checks = aliases.map((row) => {
+        const targets = readDestinations(row)
+        const { verified, route, ownership } = inspect(
+          row.address,
+          targets,
+          typeof row.account_id === "string" ? row : null,
+        )
+        return {
+          address: row.address,
+          enabled: !!row.enabled,
+          verified,
+          route,
+          ownership,
+          loop: targets.some((d) => selected.has(d.slice(d.indexOf("@") + 1).toLowerCase())),
+        }
+      })
+      return json({ domain, routing, ...(direct ? {} : { parentZone: candidate }), checks })
+    }
+    if (!alias) return error("Alias not found.", 404)
+    const { verified, route, sameScope, unchanged } = inspect(address, destinations, record)
     const allowed = direct && permission
     const base = { routing, verified, ...(direct ? {} : { parentZone: candidate }) }
     const empty = {
@@ -259,18 +330,7 @@ export async function cloudflareRoute(
       canDisconnect: allowed,
       canForget: false,
     }
-    const sameScope =
-      direct &&
-      record?.account_id === account &&
-      record.zone_id === zone.id &&
-      record.worker === worker
-    const unchanged =
-      sameScope &&
-      matches(record, match) &&
-      !rules.some(
-        (rule) => rule !== match && (rule.id === record.rule_id || rule.tag === record.rule_id),
-      )
-    const releasable = sameScope && (!!record.rule_id || !!record.stale)
+    const releasable = sameScope && !!record && (!!record.rule_id || !!record.stale)
     const changed = {
       ...base,
       route,
@@ -327,7 +387,7 @@ export async function cloudflareRoute(
     if (
       !isObject(created) ||
       created.name !== name ||
-      routeState([created], address, worker) !== created
+      indexRoutes([created], worker).routes.get(address) !== created
     )
       throw new Error("Unexpected rule")
     const id = ruleId(created)

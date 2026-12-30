@@ -102,6 +102,7 @@ export function eventAdvice({ data }) {
   return "Compare the timestamp with your test, then confirm receipt in each inbox or spam folder."
 }
 
+const changesRouting = (action) => ["created", "updated", "deleted"].includes(action)
 const hold = (help) => ({ kind: "blocked", title: "Wait before testing", help })
 
 // Events arrive newest first. Old evidence is not proof of a changed route.
@@ -132,7 +133,7 @@ export function routeCheck(alias, events, checks) {
   for (const event of events) {
     if (event.data.alias !== alias.address) continue
     const { action, failed } = event.data
-    if (["created", "updated", "deleted"].includes(action)) break
+    if (changesRouting(action)) break
     // Receiving mail through a pattern says nothing about the exact address.
     if (action !== "forward" && action !== "blocked_loop") continue
     return {
@@ -144,9 +145,36 @@ export function routeCheck(alias, events, checks) {
   }
   return {
     kind: "waiting",
-    title: "Waiting for a test",
-    help: "Wait for Email Routing to show Enabled in Cloudflare. Send a unique subject from a different mailbox, then refresh. Gmail may hide a copy sent back to the same inbox.",
+    title: "Test forwarding",
+    help: "Start a fresh check after Email Routing is enabled. Earlier forwards stay in Activity.",
   }
+}
+
+// Start at the latest event for this alias, including when the same route
+// was just reconnected. Subjects stay in this tab and never enter the journal.
+export async function forwardingTest(api, alias, run) {
+  const params = new URLSearchParams({ alias: alias.address, limit: run ? 50 : 1 })
+  if (run) params.set("after", run.after)
+  const { checkpoint, events, nextCursor } = await api("events?" + params)
+  if (!run) {
+    if (typeof checkpoint !== "string" || !/^\d+$/.test(checkpoint))
+      throw new Error("Missing activity checkpoint")
+    return {
+      after: checkpoint,
+      subject: "OwnMX receive " + crypto.randomUUID().slice(0, 8),
+      result: routeCheck(alias, []),
+    }
+  }
+  if (nextCursor)
+    return {
+      result: hold("Over 50 events arrived. Review activity and reload Setup for a new test."),
+    }
+  if (events.some(({ data }) => changesRouting(data.action)))
+    return {
+      result: hold("The alias changed during this test. Reload Setup to check its new settings."),
+    }
+  // "after" pages run oldest first. Keep the original checkpoint on refresh.
+  return { ...run, result: routeCheck(alias, events.toReversed()) }
 }
 
 export function parseTargets(input, domains) {
@@ -274,4 +302,28 @@ export function selectedDomain(domains, remembered) {
 // picked while Cloudflare was responding.
 export function pendingSetup(requested, page, setup) {
   return page === "setup" && setup?.status === "pending" && setup.domain === requested
+}
+
+const issue = (label) => ({ issue: true, label })
+
+// Check the exact Cloudflare rules only. A missing rule may still be covered
+// by a catch-all. A verified configuration alone cannot prove delivery.
+export function routeSummary(alias, check, report, setup) {
+  if (!check || check.enabled !== alias.enabled) return issue("Alias changed · Refresh")
+  if (check.loop) return issue("Forwarding loop")
+  if (check.ownership === "changed") return issue("Route changed · Review ownership")
+  if (check.route === "conflict") return issue("Conflicting route")
+  if (!alias.enabled) return { issue: false, label: "Paused · Rejects mail at this Worker" }
+  if (setup?.address === alias.address && setup.status !== "active")
+    return issue("Finish domain setup")
+  if (!report.routing) return issue("Routing unavailable")
+  if (check.route === "missing") return issue("No exact route · Check catch-all")
+  if (!check.verified) return issue("Verify inboxes")
+  if (!routePresentation({ ...check, routing: report.routing }, alias.enabled).connected)
+    return issue("Check route")
+  if (report.parentZone) return issue("Check subdomain MX")
+  return {
+    issue: false,
+    label: check.ownership === "external" ? "Connected · External" : "Connected · Managed by OwnMX",
+  }
 }

@@ -7,6 +7,8 @@ import {
   dnsSummary,
   guide,
   guideSelection,
+  scanDns,
+  scanSelection,
   sendServices,
   smtpSettings,
 } from "../public/setup.js"
@@ -35,6 +37,83 @@ test("only six known absences show an empty DNS overview", () => {
   const sending = dnsOverview({ ...empty, dkim: "published" })
   assert.equal(sending.label, "Existing")
   assert.match(sending.detail, /other mail records exist/)
+})
+
+test("DNS scans use only the next ten visible, active, unconnected and unchecked domains", () => {
+  const zones = Array.from({ length: 15 }, (_, i) => ({
+    domain: `site${i}.example`,
+    status: i === 0 ? "pending" : "active",
+    managed: i === 1,
+  }))
+  const results = new Map([
+    ["site2.example", dnsOverview(empty)],
+    ["site3.example", dnsOverview({ ...empty, mx: "mixed", dkim: "unknown" })],
+    ["site4.example", dnsOverview({ ...empty, mx: "other" })],
+  ])
+  const selection = (filter = "", query = "") => scanSelection(zones, results, query, filter)
+  assert.deepEqual(selection().visible, zones)
+  assert.equal(selection("Unchecked").visible.length, 10)
+  assert.deepEqual(
+    selection().pending,
+    zones.slice(5).map((z) => z.domain),
+  )
+  assert.deepEqual(selection("", " SITE13 ").pending, ["site13.example"])
+  for (const [filter, index] of [
+    ["Empty", 2],
+    ["Existing", 4],
+    ["Conflict", 3],
+    ["Incomplete", 3],
+  ])
+    assert.deepEqual(selection(filter), { visible: [zones[index]], pending: [] })
+  results.clear()
+  assert.equal(selection().pending.length, 10)
+  assert.ok(!selection().pending.includes("site12.example"))
+})
+
+test("a DNS scan checks at most two domains at a time and treats failures as incomplete", async () => {
+  const domains = ["a.example", "b.example", "c.example", "d.example"]
+  const results = new Map()
+  let running = 0
+  let peak = 0
+  const lookup = async (name) => {
+    peak = Math.max(peak, ++running)
+    await Promise.resolve()
+    running--
+    if (name === domains[0]) throw new Error("timeout")
+    if (name === domains[1]) return empty
+    return { ...empty, domain: name }
+  }
+  await scanDns(
+    domains,
+    lookup,
+    () => true,
+    (name, result, count) => {
+      results.set(name, result.label)
+      assert.equal(count, results.size)
+    },
+  )
+  assert.equal(peak, 2)
+  assert.deepEqual(
+    domains.map((name) => results.get(name)),
+    ["Unknown", "Unknown", "Empty", "Empty"],
+  )
+})
+
+test("cancelling DNS discovery discards late answers and skips queued domains", async () => {
+  let active = true
+  const calls = []
+  const scan = scanDns(
+    ["a.example", "b.example", "c.example"],
+    async (name) => {
+      calls.push(name)
+      return { ...empty, domain: name }
+    },
+    () => active,
+    () => assert.fail("late answer"),
+  )
+  active = false
+  await scan
+  assert.deepEqual(calls, ["a.example", "b.example"])
 })
 
 test("DNS retry stays available for partial checks without hiding existing conflicts", () => {

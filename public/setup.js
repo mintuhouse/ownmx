@@ -318,6 +318,40 @@ export function dnsOverview(report) {
   return { label: "Existing", detail, incomplete }
 }
 
+// Only discovered, active zones need discovery checks. Managed names use Setup.
+export function scanSelection(zones, results, query, filter) {
+  const term = query.trim().toLowerCase()
+  const visible = zones.filter(({ domain, managed, status }) => {
+    if (!domain.includes(term)) return false
+    if (!filter) return true
+    if (managed || status !== "active") return false
+    const result = results.get(domain)
+    if (filter === "Incomplete") return result?.incomplete
+    return (result?.label ?? "Unchecked") === filter
+  })
+  const pending = visible
+    .filter(
+      ({ domain, managed, status }) => !managed && status === "active" && !results.has(domain),
+    )
+    .map(({ domain }) => domain)
+  return { visible, pending: pending.slice(0, 10) }
+}
+
+// Each lookup fans out to six public DNS checks. Bound both batch and concurrency.
+export async function scanDns(domains, lookup, active, report) {
+  const batch = [...domains]
+  let completed = 0
+  async function next() {
+    const name = batch.shift()
+    if (!name || !active()) return
+    const data = await lookup(name).catch(() => null)
+    if (!active()) return
+    report(name, dnsOverview(data?.domain === name ? data : null), ++completed)
+    return next()
+  }
+  await Promise.all([next(), next()])
+}
+
 export function catchallSummary({ routing, route }) {
   if (route === "no_zone")
     return "No visible zone for this domain. Check account access or set up named routes on the parent zone for a subdomain."
@@ -357,5 +391,25 @@ export function workerTest(address, to) {
     to,
     subject: "OwnMX test " + crypto.randomUUID().slice(0, 8),
     text: "This message came from the OwnMX Worker API. To check direct SMTP, send a separate message from your mail app.",
+  }
+}
+
+// A timeout can occur after the provider accepted the message. Never retry here.
+export async function sendTest(api, message) {
+  try {
+    const response = await api("send", "POST", message)
+    if (response?.accepted === true)
+      return {
+        title: "Provider accepted the test",
+        help: "Check the inbox and spam folder. If the message is missing, check the provider’s log before sending again.",
+      }
+  } catch (error) {
+    if (error.outcome === "suppressed")
+      return { title: "Recipient suppressed", help: error.message }
+    if ([400, 403, 409, 413, 415].includes(error.status)) throw error
+  }
+  return {
+    title: "Delivery unknown",
+    help: "This message may have been accepted. Search the receiving inbox and spam folder for this subject and check the provider’s log before retrying. Resending could create a duplicate.",
   }
 }

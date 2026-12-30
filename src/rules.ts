@@ -15,6 +15,12 @@ interface Rule {
   enabled: number
 }
 
+interface Resolution {
+  match: "exact" | Kind | "none"
+  alias: Alias | null
+  pattern?: string
+}
+
 async function list(env: Env, domain: string) {
   const { results } = await env.DB.prepare(
     "SELECT * FROM inbound_rules WHERE domain=? ORDER BY kind='catchall', priority, id",
@@ -26,16 +32,16 @@ async function list(env: Env, domain: string) {
 
 // A paused exact recipient or target is still a match. Never redirect its mail
 // to a less specific rule. Only inbound delivery and the preview use this path.
-export async function resolveRecipient(
-  env: Env,
-  address: string,
-): Promise<{ match: "exact" | Kind | "none"; alias: Alias | null; pattern?: string }> {
+export async function resolveRecipient(env: Env, address: string): Promise<Resolution> {
   if (!managed(env, address)) return { match: "none", alias: null }
   const alias = await lookup(env, address)
   if (alias) return { match: "exact", alias }
   const at = address.indexOf("@")
   const rules = await list(env, address.slice(at + 1).toLowerCase())
-  const local = address.slice(0, at)
+  return matchRules(env, address.slice(0, at), rules)
+}
+
+async function matchRules(env: Env, local: string, rules: Rule[]): Promise<Resolution> {
   const rule = rules.find((r) => r.enabled && compilePattern(r.kind, r.pattern)?.(local))
   return rule
     ? { match: rule.kind, pattern: rule.pattern, alias: await lookup(env, rule.target) }
@@ -45,7 +51,10 @@ export async function resolveRecipient(
 export async function previewRecipient(env: Env, address: string) {
   if (await collector(env, address))
     return { match: "dmarc", target: null, enabled: true, blocked: undefined }
-  const { match, pattern, alias } = await resolveRecipient(env, address)
+  return summary(env, await resolveRecipient(env, address))
+}
+
+function summary(env: Env, { match, pattern, alias }: Resolution) {
   const loop = alias?.enabled && readDestinations(alias).some((to) => managed(env, to))
   return {
     match,
@@ -56,14 +65,38 @@ export async function previewRecipient(env: Env, address: string) {
   }
 }
 
+async function deletionPreview(env: Env, address: string) {
+  const before = await previewRecipient(env, address)
+  if (before.match !== "exact")
+    return error("Refresh your aliases. This address has no exact alias.", 404)
+  const at = address.indexOf("@")
+  const [rules, linked] = await Promise.all([
+    list(env, address.slice(at + 1)),
+    env.DB.prepare(
+      "SELECT 1 FROM route_ownership WHERE address=? UNION ALL SELECT 1 FROM mail_setups WHERE address=?",
+    )
+      .bind(address, address)
+      .first(),
+  ])
+  // Mirror ON DELETE CASCADE, including disabled rules and self-matches.
+  const removedRules = rules
+    .filter((r) => r.target === address)
+    .map(({ kind, pattern }) => ({ kind, pattern }))
+  const kept = rules.filter((r) => r.target !== address)
+  const after = summary(env, await matchRules(env, address.slice(0, at), kept))
+  return json({ before, after, removedRules, requiresDisconnect: !!linked })
+}
+
 export async function rulesApi(request: Request, env: Env): Promise<Response> {
   const { pathname, searchParams } = new URL(request.url)
   const method = request.method
   if (pathname === "/api/resolve") {
     if (method !== "GET") return error("Use GET.", 405)
     const address = searchParams.get("address")
-    if (searchParams.size !== 1 || !address || !managed(env, address))
+    const deleting = searchParams.get("preview") === "delete"
+    if (searchParams.size !== (deleting ? 2 : 1) || !address || !managed(env, address))
       return error("Provide one valid recipient on a managed domain.")
+    if (deleting) return deletionPreview(env, address.toLowerCase())
     return json(await previewRecipient(env, address))
   }
   if (pathname !== "/api/rules") return error("Not found.", 404)

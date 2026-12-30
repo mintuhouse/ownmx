@@ -93,7 +93,7 @@ Configure the domain or sending subdomain at the provider. Publish the requested
 
 **Control sending for each alias** in **Sending → Edit permissions**. The portal leaves both Worker channels off on new aliases. Revoking SMTP clears the app password. Pausing blocks forwarding and both Worker channels. Direct provider credentials, including those saved in Gmail, must be revoked separately at the provider. See [API defaults and examples](headless.md#choose-how-an-alias-can-send).
 
-To test Worker submission, enable the API permission and use **Sending → Test sending** beside the alias. Confirm the sender and recipient before choosing **Send test**. Once the provider accepts the message, choose **Copy subject** and search the receiving inbox and spam folder for that exact subject. Each test has its own code. Provider acceptance does not guarantee delivery. Check provider logs before trying again. Test direct SMTP separately from your mail client.
+To test Worker submission, enable the API permission and use **Sending → Test sending** beside the alias. Confirm the sender and recipient before choosing **Send test**. Once the provider accepts the message, choose **Copy subject** and search the receiving inbox and spam folder for that exact subject. Each test has its own code. If you see **Delivery unknown**, search for that subject before trying again. A timeout can happen after acceptance and a second submission may create a duplicate. Provider acceptance does not guarantee delivery. Check provider logs before trying again. Test direct SMTP separately from your mail client.
 
 ### Verify mail authentication
 

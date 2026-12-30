@@ -1,6 +1,6 @@
 import { $, dialog, esc, btn, icon, modal, notify, badge, preview } from "./ui.js"
 import { dnsIntro, dnsResults } from "./providers.js"
-import { dnsOverview } from "./setup.js"
+import { dnsOverview, scanDns, scanSelection } from "./setup.js"
 import { aliasAddress, aliasName, domainCatalog } from "./flow.js"
 export const mailAccess = (state) => preview || state.setup?.mailAccess
 export const mailLabels = {
@@ -56,12 +56,35 @@ export function confirmMailDisconnect(setup, updateMail) {
   )
 }
 
+const scanLabels = {
+  Empty: "No mail records found",
+  Existing: "Mail records found",
+  Conflict: "Conflict",
+  Incomplete: "Incomplete",
+  Unchecked: "Unchecked",
+}
+
+function scanLabel(result) {
+  if (!result) return "DNS unchecked"
+  if (!result.incomplete) return scanLabels[result.label]
+  return result.label === "Conflict" ? "Conflict · Incomplete" : "Incomplete"
+}
+
 export function domainList(content, { state, api, load, mailSetup, openDomain, updateMail }) {
   content.innerHTML = `<div class="tools"><label class="search">${icon("search")}<input type="search" placeholder="Find a domain…" aria-label="Find a domain"></label>
+    <select id="zone-status" aria-label="Filter by mail records" hidden>
+      <option value="">All domains</option>${Object.entries(scanLabels)
+        .map(([key, label]) => `<option value="${key}">${label}</option>`)
+        .join("")}
+    </select>
+    <button type="button" id="scan-zones" hidden></button>
     <button type="button" id="refresh-zones">Refresh</button></div>
     <p role="status"></p><div class="table" id="zones"></div>
     <p class="tip">${state.importedDomains?.length ? "For manually connected domains, remove aliases and rules before disconnecting. " : ""}Missing a domain? Check Cloudflare account access. Set routing subdomains in the Worker’s DOMAINS setting.</p>`
   const search = content.querySelector("input")
+  const filter = $("#zone-status")
+  const scan = $("#scan-zones")
+  const results = new Map()
   const refresh = $("#refresh-zones")
   const status = content.querySelector('[role="status"]')
   const list = $("#zones")
@@ -71,11 +94,18 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   let zones = domainCatalog(state.domains)
+  let batch
+  const selection = () => scanSelection(zones, results, search.value, filter.value)
   function draw() {
-    const term = search.value.trim().toLowerCase()
+    if (batch) status.textContent = "Scan stopped. Completed checks are still visible."
+    batch = null
+    const { visible, pending } = selection()
+    filter.hidden = !results.size
+    scan.hidden = !pending.length
+    scan.textContent = "Scan DNS (" + pending.length + ")"
+    scan.title = "Check public mail records for up to 10 unconnected domains in this list"
     list.innerHTML =
-      zones
-        .filter((z) => z.domain.includes(term))
+      visible
         .map((z) => {
           const ready = z.status === "active"
           const count = counts.get(z.domain) ?? 0
@@ -90,7 +120,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
               (count === 1 ? " alias" : " aliases") +
               note
             : ready
-              ? "Available"
+              ? scanLabel(results.get(z.domain))
               : "Cloudflare" + note
           return `<div class="line zone">
         <div class="zone-name">${icon("globe", 20)}
@@ -104,6 +134,33 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
         })
         .join("") || (refresh.disabled ? "" : '<div class="empty">No matching domains.</div>')
   }
+  const lookup = (domain) => api("cloudflare/domains?" + new URLSearchParams({ domain }))
+  scan.addEventListener("click", async () => {
+    if (batch) {
+      draw()
+      return
+    }
+    const { pending } = selection()
+    batch = pending
+    const active = () => content.isConnected && batch === pending
+    scan.textContent = "Stop scan"
+    scan.title = ""
+    status.textContent = "Checking public mail records…"
+    await scanDns(pending, lookup, active, (name, result, count) => {
+      results.set(name, result)
+      status.textContent = `Checked ${count} of ${pending.length} domains…`
+    })
+    if (!active()) return
+    batch = null
+    const checked = pending.map((name) => results.get(name))
+    const empty = checked.filter((item) => item.label === "Empty").length
+    const incomplete = checked.filter((item) => item.incomplete).length
+    status.textContent = `${checked.length} checked · ${empty} with no mail records found · ${incomplete} incomplete. Confirm mail use before setup.`
+    if (filter.value === "Unchecked") filter.value = ""
+    const focused = document.activeElement === scan
+    draw()
+    if (focused && scan.hidden) filter.focus()
+  })
   async function discover() {
     refresh.disabled = true
     status.textContent = "Finding domains in Cloudflare…"
@@ -136,6 +193,7 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
   }
   list.addEventListener("click", (event) => {
     const data = event.target.closest("button")?.dataset
+    if (data && batch) draw()
     if (data?.disconnect) {
       const name = data.disconnect
       modal(
@@ -159,7 +217,9 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
     } else if (zone.status === "active") void reviewDomain(name)
   })
   search.addEventListener("input", draw)
+  filter.addEventListener("change", draw)
   refresh.addEventListener("click", async () => {
+    if (batch) draw()
     refresh.disabled = true
     try {
       await load()
@@ -175,9 +235,13 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
     const pending = dialog.querySelector('[role="status"]')
     const retry = '<button type="button" id="retry-dns" class="primary">Retry DNS</button>'
     try {
-      const report = await api("cloudflare/domains?" + new URLSearchParams({ domain: name }))
+      const report = await lookup(name)
       if (!pending.isConnected || !dialog.open) return
-      const { label, incomplete } = dnsOverview(report)
+      if (report?.domain !== name) throw new Error("Couldn’t confirm this domain. Try again.")
+      const overview = dnsOverview(report)
+      results.set(name, overview)
+      draw()
+      const { label, incomplete } = overview
       const records = `${dnsIntro(report)}${incomplete ? retry : ""}
       <details class="migration"><summary>View DNS records · read-only</summary>${dnsResults(report, "cloudflare")}</details>`
       let help = ""
@@ -218,6 +282,8 @@ export function domainList(content, { state, api, load, mailSetup, openDomain, u
       dialog.querySelector("#retry-inboxes")?.addEventListener("click", () => reviewDomain(name))
     } catch (error) {
       if (!pending.isConnected || !dialog.open) return
+      results.set(name, dnsOverview(null))
+      draw()
       modal("Review " + esc(name), `<p role="status">${esc(error.message)}</p>${retry}`)
     }
     dialog.querySelector("#retry-dns")?.addEventListener("click", () => reviewDomain(name, manual))

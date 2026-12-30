@@ -24,7 +24,8 @@ async function api(path, method = "GET", body) {
     finishSetup(data.setup)
     throw new Error("Waiting for Worker configuration.")
   }
-  if (!response.ok) throw new Error(data.error)
+  if (!response.ok)
+    throw Object.assign(new Error(data.error), { status: response.status, outcome: data.outcome })
   return data
 }
 

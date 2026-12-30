@@ -16,7 +16,8 @@ npm run dev -- --discover
 
 1. Open [Domains in the demo](http://127.0.0.1:8787/#domains). Choose **Review DNS** beside `pinepost.example`.
 2. Keep `hello` and the sample inbox. Choose **Activate email**. In **Setup**, look for **Managed by OwnMX** and expand **View records and migration plan**.
-3. Choose **Disconnect email** and confirm. Review the same domain again. The mail records should be **Empty**.
+3. Under **Test forwarding**, choose **Start test → Simulate forward → Simulate receipt** to try the inbox check. The demo sends no mail.
+4. Choose **Disconnect email** and confirm. Review the same domain again. The mail records should be **Empty**.
 
 Want to try a domain that already receives mail? [Watch how to add one alias](https://mintuhouse.github.io/ownmx/#route). Review `northpine.example`, choose **Connect domain**, and create `news` with the sample inbox. **Connect route** adds just that address. **Disconnect route** leaves the alias saved.
 
@@ -56,7 +57,7 @@ In OwnMX, choose **Domains → Review DNS**. If a lookup is incomplete, **Retry 
 
 ## Test both directions
 
-1. **Receive first.** In **Setup**, resolve any **Wait before testing** message. Mail can bounce while Cloudflare Email Routing shows **Syncing**. Wait for **Enabled**, then choose **Recheck Cloudflare**. Send a unique subject to your alias from a different mailbox. Choose **Refresh** in the forwarding check and compare the latest attempt’s timestamp with your test. Confirm receipt in each inbox.
+1. **Receive first.** In **Setup**, resolve any **Wait before testing** message. Mail can bounce while Cloudflare Email Routing shows **Syncing**. Wait for **Enabled**, then choose **Recheck Cloudflare**. Choose **Start test**. Send a message with the displayed subject from another mailbox to the exact alias, then choose **Refresh** in the forwarding check. OwnMX shows new forwarding attempts and cannot match subjects. Check each inbox and spam folder for the exact subject before choosing **Found in every inbox**. Rechecking the route or leaving Setup clears this local confirmation.
 2. **Send from the alias.** Choose SES for general correspondence or Cloudflare for transactional mail. [Verify your domain and create SMTP credentials](manual.md#send-with-cloudflare-or-ses). In **Sending → Client settings**, select your provider. Enter those settings in Gmail under **Accounts and Import → Send mail as** and confirm the forwarded verification email.
 3. **Check the received copy.** Send directly from your alias to a mailbox you can inspect. In Gmail, open **Show original** and check SPF, DKIM and DMARC. Forwarding can change the envelope, so use the direct message for this check.
 

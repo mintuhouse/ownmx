@@ -47,6 +47,12 @@ For a fresh deployment, pass `--discover` instead of a domain to [the setup help
 
 If the domain uses another DNS host, or you need a subdomain without its own Cloudflare zone, put the exact name in `DOMAINS` and redeploy. The [headless guide](headless.md) covers installations without a dashboard. Adding a name to OwnMX alone does not move incoming mail.
 
+### Find domains without mail records
+
+In **Domains**, search to narrow the list, then choose **Scan DNS**. Each click checks up to ten visible, unchecked domains, two at a time. It skips pending and managed zones. **Stop scan** or changing the filter cancels the remaining checks. Results stay on this page until you refresh or leave. Scanning never connects a domain or changes DNS.
+
+Filter by **No mail records found** to see where all six public checks came back empty. Other selectors, senders and subdomains may still exist. **Incomplete** includes failed lookups, even on a domain with a known **Conflict**. Choose **Review DNS** for a fresh check of that domain before deciding what to do.
+
 ### Activate email on an unused domain
 
 1. Verify a destination inbox with Cloudflare first. In **Domains → Review DNS**, choose a new active zone that uses full Cloudflare DNS. If OwnMX sees no public email records, grant the optional setup permissions. Existing mail stays on the manual path. If a lookup fails, choose **Retry DNS** to repeat the read-only check. This leaves the zone and domain selection unchanged.
@@ -87,7 +93,9 @@ For a domain already receiving mail, follow the [migration and rollback guide](m
 3. **Setup** checks inbox verification and the exact rule automatically. For an unverified destination, add it in Cloudflare, confirm the verification email, then choose **Recheck Cloudflare**. If the address is empty, routing is active and the alias is enabled, choose **Allow route changes in Cloudflare** if prompted. After returning to Setup, choose **Connect route**.
 4. Subdomains without a visible zone use the nearest visible parent zone in the account for read-only checks. Add the exact address there manually if needed. Check subdomain MX separately.
 
-After changing a route, wait until the Cloudflare Email Routing overview shows **Enabled**. Mail can bounce with `550 5.1.1` while the domain shows **Syncing**, even if the rule is active. Send a message from an independent mailbox and refresh Setup. Confirm arrival in the inbox before configuring Gmail. The Cloudflare sign-in token cannot serve as an SMTP password. [Worker sending permissions](headless.md#choose-how-an-alias-can-send) control API and Worker SMTP access per alias. For Gmail connected directly to a provider, manage the SMTP credential at that provider.
+In **Aliases**, **Enabled** means OwnMX will accept a matching alias. Choose **Check routes** to inspect all exact rules on the selected domain with the current Cloudflare session. Filter by **Needs review** and open a result to check the alias in Setup. A missing exact rule can still receive mail through a catch-all. This read-only check leaves DNS and existing rules alone.
+
+After changing a route, wait until the Cloudflare Email Routing overview shows **Enabled**. Mail can bounce with `550 5.1.1` while the domain shows **Syncing**, even if the rule is active. Choose **Start test** in Setup, send the displayed subject from an independent mailbox and choose **Refresh**. Confirm arrival in the inbox before configuring Gmail. The Cloudflare sign-in token cannot serve as an SMTP password. [Worker sending permissions](headless.md#choose-how-an-alias-can-send) control API and Worker SMTP access per alias. For Gmail connected directly to a provider, manage the SMTP credential at that provider.
 
 ### If a test bounces
 
@@ -96,6 +104,8 @@ Check **Email Sending → sending domain → Activity log**. A permanent rejecti
 If OwnMX reports a blocked submission, check **Email Sending → Suppressions** for both sender and recipient. Check the reason and scope. For a test mailbox you control, confirm routing is enabled and the exact address works before removing a stale hard-bounce entry. Respect complaints and intentional blocks. OwnMX never clears suppressions or retries a rejected submission automatically. Confirm the next test in the destination inbox.
 
 ## Disconnect safely
+
+**Delete alias** previews how the Worker would handle future mail at that address, including the first rule that would match and any rules removed with the alias. If you want to block an address covered by a catch-all, keep the exact alias paused. The preview assumes Cloudflare continues routing the address to this Worker.
 
 | Setup status         | What you can do                                                                                                                                                                                      |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

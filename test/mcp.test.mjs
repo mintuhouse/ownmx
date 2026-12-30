@@ -380,7 +380,8 @@ test("Cloudflare suppression advice stays in the admin response, with no provide
     text: "private",
   })
   assert.equal(result.status, 502)
-  const { error } = await result.json()
+  const { error, outcome } = await result.json()
+  assert.equal(outcome, "suppressed")
   assert.match(error, /Email Sending → Suppressions/)
   assert.doesNotMatch(error, /sensitive|someone|private/)
   const events = (await (await request("/api/events")).json()).events
@@ -400,7 +401,9 @@ test("journal failures leave completed forwards and submissions successful, fail
     "fetch",
     async () => new Response("sensitive", { status: 502 }),
   )
-  assert.equal((await request("/api/send", "POST", payload)).status, 502)
+  const uncertain = await request("/api/send", "POST", payload)
+  assert.equal(uncertain.status, 502)
+  assert.equal((await uncertain.json()).outcome, "unknown")
   const events = (await (await request("/api/events")).json()).events
   assert.equal(events[0].name, "mail.failed")
   assert.deepEqual(events[0].data, { alias: address, action: "submit", succeeded: 0, failed: 1 })

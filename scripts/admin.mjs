@@ -10,9 +10,11 @@ export function advertisesReadOnly(metadata) {
 const commands = new Map([
   ["state", ["GET", "state"]],
   ["events", ["GET", "events"]],
-  ["dns", ["GET", "dns"]],
-  ["rules", ["GET", "rules"]],
-  ["resolve", ["GET", "resolve"]],
+  ["dns", ["GET", "dns", "domain"]],
+  ["rules", ["GET", "rules", "domain"]],
+  ["resolve", ["GET", "resolve", "address"]],
+  ["preview-delete", ["GET", "resolve?preview=delete", "address"]],
+  ["dmarc", ["GET", "dmarc", "domain"]],
   ["create-rule", ["POST", "rules"]],
   ["update-rule", ["PUT", "rules"]],
   ["delete-rule", ["DELETE", "rules"]],
@@ -48,15 +50,26 @@ export function sessionHelp(origin) {
   )
 }
 
+export function adminTarget(command, args) {
+  const target = commands.get(command)
+  if (!target) return null
+  const [method, path, param] = target
+  if (param) {
+    if (args.length !== 1 || !args[0]) return null
+    const query = new URLSearchParams([[param, args[0]]])
+    return { method, path: path + (path.includes("?") ? "&" : "?") + query }
+  }
+  if (command !== "events" && args.length) return null
+  return { method, path }
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2)
-  const target = commands.get(command)
-  const single =
-    command === "rules" || command === "dns" ? "domain" : command === "resolve" ? "address" : null
-  if (!target || (single ? args.length !== 1 : command !== "events" && args.length)) {
+  const target = adminTarget(command, args)
+  if (!target) {
     console.error("Usage: node scripts/admin.mjs <" + [...commands.keys()].join("|") + ">")
     console.error(
-      "Provide JSON on stdin for changes. Use events key=value, dns example.com, rules example.com or resolve user@example.com.",
+      "Provide JSON on stdin for changes. Use events key=value, dns|rules|dmarc example.com or resolve|preview-delete user@example.com.",
     )
     process.exitCode = command === "--help" ? 0 : 1
     return
@@ -70,10 +83,9 @@ async function main() {
   )
     throw new Error("Set OWNMX_ORIGIN to the exact HTTPS origin without a trailing slash.")
   if (!token) throw new Error(sessionHelp(origin))
-  const [method, path] = target
+  const { method, path } = target
   const url = new URL("/api/" + path, origin)
-  if (single) url.searchParams.set(single, args[0])
-  for (const arg of single ? [] : args) {
+  for (const arg of command === "events" ? args : []) {
     const i = arg.indexOf("=")
     if (i < 1 || !["alias", "domain", "cursor", "after", "limit", "name"].includes(arg.slice(0, i)))
       throw new Error(

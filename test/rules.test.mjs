@@ -143,6 +143,58 @@ test("paused targets block fallthrough and deleting the target cascades only to 
   })
 })
 
+test("deletion preview excludes cascaded rules and predicts the real fallback without changing mail", async (t) => {
+  const { api, add, resolve, list, env } = await setup(t)
+  const address = "sales-paused@example.org"
+  await add({ ...wildcard, target: address })
+  await add({ ...regex, target: address, enabled: false })
+  await add(fallback)
+  const rules = await list()
+  const path = "resolve?address=SALES-PAUSED%40EXAMPLE.ORG&preview=delete"
+  const result = await (await api(path)).json()
+  assert.deepEqual(result, {
+    before: { match: "exact", target: address, enabled: false },
+    after: { match: "catchall", pattern: "*", target: fallback.target, enabled: true },
+    requiresDisconnect: false,
+    removedRules: [
+      { kind: "wildcard", pattern: wildcard.pattern },
+      { kind: "regex", pattern: regex.pattern },
+    ],
+  })
+  assert.deepEqual(await resolve(address), result.before)
+  assert.deepEqual(await list(), rules)
+  await env.DB.prepare("DELETE FROM aliases WHERE address=?").bind(address).run()
+  assert.deepEqual(await resolve(address), result.after)
+  assert.equal((await api(path)).status, 404)
+})
+
+test("a reserved Cloudflare route requires disconnect even before its provider ID is confirmed", async (t) => {
+  const { api, env } = await setup(t)
+  await env.DB.prepare(
+    "INSERT INTO route_ownership(address,account_id,zone_id,worker,operation) VALUES (?, 'sample', 'demo', 'ownmx', 'test')",
+  )
+    .bind(target)
+    .run()
+  const result = await (await api("resolve?address=box@example.org&preview=delete")).json()
+  assert.equal(result.requiresDisconnect, true)
+})
+
+test("deletion previews distinguish no match, paused targets and loops without falling through", async (t) => {
+  const { api, add, env } = await setup(t)
+  const preview = async () =>
+    (await (await api("resolve?address=sales-paid@example.org&preview=delete")).json()).after
+  assert.deepEqual(await preview(), { match: "none", target: null, enabled: false })
+  await add(fallback)
+  await add(wildcard)
+  await env.DB.prepare("UPDATE aliases SET enabled=0 WHERE address=?").bind(target).run()
+  const matched = { match: "wildcard", pattern: wildcard.pattern, target }
+  assert.deepEqual(await preview(), { ...matched, enabled: false })
+  await env.DB.prepare("UPDATE aliases SET enabled=1, destinations=? WHERE address=?")
+    .bind(JSON.stringify(["loop@example.net"]), target)
+    .run()
+  assert.deepEqual(await preview(), { ...matched, enabled: true, blocked: "loop" })
+})
+
 test("bad patterns, invalid request shapes and cross-domain references never mutate rules", async (t) => {
   const { api, env, resolve, add, list } = await setup(t)
   const id = await add(wildcard)
@@ -212,6 +264,9 @@ test("rules API validates query, JSON and method boundaries", async (t) => {
     "rules?domain=example.org&domain=example.org",
     "resolve?address=x",
     "resolve?address=a@example.org&extra=1",
+    "resolve?address=a@example.org&preview=edit",
+    "resolve?address=a@example.org&preview=delete&preview=delete",
+    "resolve?address=a@invalid.example&preview=delete",
     "resolve?address=a..b@example.org",
     "resolve?address=a@invalid.example",
   ]

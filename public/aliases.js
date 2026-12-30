@@ -1,5 +1,5 @@
 import { $, dialog, esc, btn, icon, modal, names, providerName, preview } from "./ui.js"
-import { canTestSending, aliasAddress, aliasName, parseTargets } from "./flow.js"
+import { routeSummary, canTestSending, aliasAddress, aliasName, parseTargets } from "./flow.js"
 function person(email) {
   const parts = email.split("@")[0].split(/[._-]/).filter(Boolean)
   if (!parts.length) parts.push(email)
@@ -9,17 +9,67 @@ function person(email) {
 function empty() {
   return `<div class="empty">Create an alias to start forwarding mail. ${btn("create", "New alias", "link")}</div>`
 }
-export function showAliases(content, { aliases }) {
+export function showAliases(content, { aliases, api, state, domain, mailSetup }) {
+  const canCheck = state.setup?.cloudflare || preview
+  let results = new Map()
   content.innerHTML = `<div class="tools">
       <label class="search">${icon("search", 19)}<input id="search" type="search" placeholder="Search aliases…" aria-label="Search aliases and destinations"></label>
       <label class="select">${icon("filter")}<span id="filtertext">All statuses</span>${icon("down", 15)}
-        <select id="filter" aria-label="Filter by status"><option>All statuses</option><option>Enabled</option><option>Paused</option></select></label>
+        <select id="filter" aria-label="Filter by status"><option>All statuses</option><option>Enabled</option><option>Paused</option><option id="review-filter" hidden disabled>Needs review</option></select></label>
+      ${canCheck ? '<button id="check-routes" type="button">Check routes</button>' : ""}
       ${btn("create", icon("add", 19) + "New alias", "primary")}</div>
-      <div class="table"><div class="row labels"><span>Alias</span><span>Forwards to</span><span>Mail client</span><span>Forwarding</span></div><div id="rows"></div></div>
+      <p role="status" id="route-summary"></p><div class="table"><div class="row labels"><span>Alias</span><span>Forwards to</span><span>Mail client</span><span>Alias state</span></div><div id="rows"></div></div>
       <p id="count" role="status"></p>`
   $("#search").addEventListener("input", rows)
   $("#filter").addEventListener("change", rows)
+  const check = $("#check-routes")
+  const summary = $("#route-summary")
+  const filterBox = $("#filter")
+  const reviewFilter = $("#review-filter")
+  check?.addEventListener("click", async () => {
+    check.disabled = true
+    summary.textContent = "Checking exact routes and inbox verification…"
+    results.clear()
+    rows()
+    try {
+      const data = await api("cloudflare/route?" + new URLSearchParams({ domain }))
+      if (!check.isConnected) return
+      if (data.domain !== domain) throw new Error("Domain changed. Refresh and try again.")
+      const checks = new Map(data.checks.map((row) => [row.address, row]))
+      const setup = mailSetup(domain)
+      results = new Map(
+        aliases.map((a) => [a.address, routeSummary(a, checks.get(a.address), data, setup)]),
+      )
+      const issues = [...results.values()].filter((item) => item.issue).length
+      const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      summary.textContent =
+        (preview ? "Sample routes" : "Exact routes") +
+        " checked at " +
+        time +
+        " · " +
+        issues +
+        " to review. Open a result to test delivery."
+      reviewFilter.hidden = false
+      reviewFilter.disabled = false
+    } catch (error) {
+      if (!check.isConnected) return
+      summary.textContent = "Routes unchecked. " + error.message
+      if (filterBox.value === "Needs review") filterBox.selectedIndex = 0
+      reviewFilter.hidden = true
+      reviewFilter.disabled = true
+    } finally {
+      if (check.isConnected) {
+        check.disabled = false
+        rows()
+      }
+    }
+  })
   rows()
+  function routeResult(a) {
+    const result = results.get(a.address)
+    if (!result) return ""
+    return `<button type="button" class="link route-result" data-do="guide" ${result.issue ? "data-issue" : ""} aria-label="${esc(a.address)} · ${esc(result.label)} · Open setup">${esc(result.label)} ${icon("arrow", 14)}</button>`
+  }
   function rows() {
     const term = $("#search").value.trim().toLowerCase()
     const filter = $("#filter").value
@@ -27,7 +77,9 @@ export function showAliases(content, { aliases }) {
     const list = aliases.filter(
       (a) =>
         [a.address, ...a.destinations].some((d) => d.toLowerCase().includes(term)) &&
-        (filter === "All statuses" || a.enabled === (filter === "Enabled")),
+        (filter === "Needs review"
+          ? !results.size || results.get(a.address)?.issue
+          : filter === "All statuses" || a.enabled === (filter === "Enabled")),
     )
     $("#rows").innerHTML =
       list
@@ -39,6 +91,7 @@ export function showAliases(content, { aliases }) {
     <button class="plain sending" data-do="client" aria-label="Client settings for ${esc(a.address)}">${icon("sending", 16)} Settings</button>
     <button class="status ${a.enabled ? "on" : ""}" data-do="toggle" aria-label="${a.enabled ? "Pause" : "Activate"} ${esc(a.address)}">${a.enabled ? "Enabled" : "Paused"}</button>
     <button class="plain more" data-do="more" aria-expanded="false" aria-label="Actions for ${esc(a.address)}">${icon("more", 19)}</button>
+    ${routeResult(a)}
   </div>`,
         )
         .join("") ||
@@ -245,7 +298,72 @@ export function closeMenu() {
   box.remove()
 }
 
-export function confirmAlias(action, a, setup, change) {
+const revokeNotice =
+  "<p>Any Worker password will be revoked. Direct provider credentials remain active.</p>"
+
+function patternLabel(kind, pattern) {
+  if (kind === "catchall") return "Catch-all"
+  return `${kind === "regex" ? "Regex" : "Wildcard"} <code>${esc(pattern)}</code>`
+}
+
+function outcome({ match, pattern, target, enabled, blocked }) {
+  if (match === "none") return "Reject · No matching rule"
+  const rule = match === "exact" ? "Exact alias" : patternLabel(match, pattern)
+  if (blocked === "loop") return `${rule} · Reject to prevent a forwarding loop`
+  if (!enabled)
+    return match === "exact"
+      ? "Reject · Alias paused"
+      : `${rule} · Reject while <code>${esc(target)}</code> is paused`
+  return match === "exact"
+    ? "Forward to the current inboxes"
+    : `${rule} · Forward via <code>${esc(target)}</code>`
+}
+
+async function reviewDeletion(a, api, change) {
+  const address = esc(a.address)
+  modal("Delete alias", `<p role="status">Checking rules for ${address}…</p>`)
+  const form = dialog.querySelector("form")
+  let review
+  try {
+    review = await api("resolve?" + new URLSearchParams({ address: a.address, preview: "delete" }))
+  } catch (error) {
+    if (dialog.open && form.isConnected)
+      form.querySelector("[role=status]").textContent = error.message
+    return
+  }
+  if (!dialog.open || !form.isConnected) return
+  const { before, after, removedRules, requiresDisconnect } = review
+  if (before.enabled !== a.enabled) {
+    form.querySelector("[role=status]").textContent = "Alias changed. Refresh before deleting."
+    return
+  }
+  const rules = removedRules.length
+    ? `<details><summary>Rules also deleted (${removedRules.length})</summary>
+    <p>Other addresses using these rules may be rejected or match a different rule.</p>
+    <ul>${removedRules.map(({ kind, pattern }) => `<li>${patternLabel(kind, pattern)}</li>`).join("")}</ul></details>`
+    : ""
+  modal(
+    "Delete alias",
+    `<p>These rules apply when mail to <code>${address}</code> reaches this Worker.</p>
+    <dl><dt>Now</dt><dd>${outcome(before)}</dd><dt>After deletion</dt><dd>${outcome(after)}</dd></dl>
+    ${rules}
+    ${
+      requiresDisconnect
+        ? `<p>Disconnect the managed route in Setup before deleting this alias.</p>
+      <div data-address="${address}">${btn("guide", "Open setup", "primary")}</div>`
+        : `<p>External routes stay unchanged.</p>${revokeNotice}`
+    }
+    ${a.enabled ? `<div data-address="${address}">${btn("toggle", "Pause instead", "link")}</div>` : "<p>Leave this alias paused to reject incoming mail.</p>"}`,
+    requiresDisconnect
+      ? undefined
+      : () => change("DELETE", { address: a.address }, "Alias deleted"),
+    "Delete alias",
+  )
+  if (!a.enabled && !requiresDisconnect)
+    dialog.querySelector('.actions [data-do="dismiss"]').textContent = "Keep paused"
+}
+
+export async function confirmAlias(action, a, setup, change, api) {
   const remove = action === "delete"
   if (remove && setup?.address === a.address) {
     modal(
@@ -255,18 +373,16 @@ export function confirmAlias(action, a, setup, change) {
     )
     return
   }
-  const title = remove ? "Delete alias" : a.enabled ? "Pause alias" : "Activate alias"
+  if (remove) {
+    await reviewDeletion(a, api, change)
+    return
+  }
+  const title = a.enabled ? "Pause alias" : "Activate alias"
   modal(
     title,
-    `<p>${esc(a.address)} will ${remove ? "be removed. Future mail may match another rule. Pause the alias to keep rejecting mail." : a.enabled ? "reject incoming mail." : "accept mail routed to this Worker."}</p>
-          ${remove ? "<p>Deleting this alias also deletes every routing rule that targets it. Disconnect any OwnMX-managed route in Setup first. External routes stay unchanged.</p>" : ""}
-          ${remove || a.enabled ? "<p>Any Worker password will be revoked. Direct provider credentials remain active.</p>" : ""}`,
-    () =>
-      change(
-        remove ? "DELETE" : "PATCH",
-        { address: a.address, enabled: !a.enabled },
-        remove ? "Alias deleted" : "Alias updated",
-      ),
+    `<p>${esc(a.address)} will ${a.enabled ? "reject incoming mail." : "accept mail routed to this Worker."}</p>
+     ${a.enabled ? revokeNotice : ""}`,
+    () => change("PATCH", { address: a.address, enabled: !a.enabled }, "Alias updated"),
     title,
   )
 }

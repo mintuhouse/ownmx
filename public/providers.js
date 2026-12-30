@@ -11,6 +11,7 @@ import {
   guideSelection,
   clientSettings,
   workerTest,
+  sendTest,
   validRegion,
 } from "./setup.js"
 const guideSteps = [
@@ -383,14 +384,14 @@ export function confirmSubmission(action, a, api) {
         async (form) => {
           const current = currentForm()
           const message = workerTest(a.address, form.get("to"))
-          await api("send", "POST", message)
+          const result = await sendTest(api, message)
           if (!current()) return
           modal(
-            "Provider accepted the test",
-            `<p>Check the inbox and spam folder for <strong>${esc(message.to)}</strong>.</p>
+            result.title,
+            `<p>Test to <strong>${esc(message.to)}</strong></p>
             <dl><dt>Subject</dt><dd>${esc(message.subject)}</dd></dl>
             ${btn("copy-subject", "Copy subject", "link")}
-            <p>If the message is missing, check your provider’s log before sending again.</p>`,
+            <p>${esc(result.help)}</p>`,
           )
           bindCopy("copy-subject", message.subject)
         },

@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { validAddress } from "./src/address.ts"
 import { issueCli } from "./src/cloudflare-auth.ts"
 import { disconnectDomain, withDomains } from "./src/cloudflare-domains.ts"
-import { lookup } from "./src/core.ts"
+import { domains, lookup } from "./src/core.ts"
 import worker from "./src/index.ts"
 import { database } from "./test/support/sqlite.mjs"
 
@@ -165,6 +165,33 @@ async function previewMail(input, method, reply) {
 
 // Only preview-created rows can be removed. The two existing rules stay read-only.
 async function previewRoute(url, method, reply) {
+  if (method === "GET" && url.searchParams.size === 1 && url.searchParams.has("domain")) {
+    const domain = url.searchParams.get("domain")
+    const selected = await withDomains(env)
+    if (!domains(selected).includes(domain)) return reply({ error: "Choose a domain." }, 400)
+    const { results } = await env.DB.prepare(
+      "SELECT address,enabled FROM aliases WHERE substr(address,instr(address,'@')+1)=?",
+    )
+      .bind(domain)
+      .all()
+    const checks = await Promise.all(
+      results.map(({ address, enabled }) => {
+        const single = new URL(url)
+        single.search = new URLSearchParams({ address })
+        return previewRoute(single, method, ({ route, ownership, verified }) => ({
+          address,
+          enabled: !!enabled,
+          route,
+          ownership,
+          verified,
+          loop: false,
+        }))
+      }),
+    )
+    const routing =
+      domain === "northpine.example" || (domain === mailDomain && !!(await sampleSetup()))
+    return reply({ domain, routing, checks })
+  }
   const address = url.searchParams.get("address")?.toLowerCase() ?? ""
   if (url.searchParams.size !== 1) return reply({ error: "Choose one alias." }, 400)
   const alias = await lookup(await withDomains(env), address)
