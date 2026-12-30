@@ -10,6 +10,7 @@ import {
   describe,
   eventCounts,
   eventAdvice,
+  ruleOutcome,
   routeCheck,
   routeSummary,
   routePresentation,
@@ -226,4 +227,16 @@ test("route summaries keep local state, exact routing and verification distinct"
     routeSummary({ ...alias, enabled: false }, { ...check, enabled: false }, report).label,
     /Paused/,
   )
+})
+
+test("rule previews distinguish forwarding, rejected matches and protected addresses", () => {
+  const match = { match: "wildcard", pattern: "orders-*", target: alias.address, enabled: true }
+  assert.equal(ruleOutcome(match), "Wildcard orders-* · test@example.org · Would forward")
+  assert.match(ruleOutcome({ ...match, blocked: "loop" }), /loop, would reject/)
+  assert.match(
+    ruleOutcome({ ...match, enabled: false, match: "exact" }),
+    /^Exact alias .*expired, would reject/,
+  )
+  assert.match(ruleOutcome({ match: "none" }), /Would reject/)
+  assert.match(ruleOutcome({ match: "dmarc" }), /DMARC.*No forwarding/)
 })

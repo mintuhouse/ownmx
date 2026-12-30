@@ -44,6 +44,7 @@ const commands = new Map([
   ["export-routes", ["GET", "routes", "domain"]],
   ["resolve", ["GET", "resolve", "address"]],
   ["preview-delete", ["GET", "resolve?preview=delete", "address"]],
+  ["preview-rule", ["POST", "rules/preview"]],
   ["dmarc", ["GET", "dmarc", "domain"]],
   ["create-rule", ["POST", "rules"]],
   ["update-rule", ["PUT", "rules"]],
@@ -167,7 +168,7 @@ async function main() {
   if (!target) {
     console.error("Usage: node scripts/admin.mjs <" + [...commands.keys()].join("|") + ">")
     console.error(
-      "Provide JSON on stdin for changes. Use events key=value, dns|rules|dmarc example.com or resolve|preview-delete user@example.com.",
+      "Provide JSON on stdin for changes and preview-rule. Use events key=value, dns|rules|dmarc example.com or resolve|preview-delete user@example.com.",
     )
     console.error("Use export-routes example.org NEW_FILE to save a private forwarding inventory.")
     console.error("Use watch-forward hello@example.org to wait for a fresh forward.")

@@ -1,7 +1,6 @@
 import { $, dialog, btn, esc, icon, notify, modal, badge } from "./ui.js"
 import { catchallSummary } from "./setup.js"
-import { expiryLabel } from "./flow.js"
-const ruleKinds = { wildcard: "Wildcard", regex: "Regular expression", catchall: "Catch-all" }
+import { aliasAddress, expiryLabel, ruleKinds, ruleOutcome } from "./flow.js"
 
 function targetStatus(alias) {
   if (!alias) return "Target unavailable"
@@ -35,6 +34,18 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
 
   function editRule(rules, rule) {
     const zone = domain
+    function draft(fields) {
+      const kind = fields.get("kind")
+      return {
+        ...(rule && { id: rule.id }),
+        domain: zone,
+        kind,
+        pattern: kind === "catchall" ? "*" : fields.get("pattern").trim(),
+        priority: kind === "catchall" ? 9999 : Number(fields.get("priority")),
+        target: fields.get("target"),
+        enabled: fields.has("enabled"),
+      }
+    }
     const hasFallback = rules.some((item) => item.kind === "catchall" && item.id !== rule?.id)
     const targets = aliases
       .map(
@@ -58,19 +69,17 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
       <label>Priority<input name="priority" type="number" min="1" max="9999" required value="${esc(rule?.priority ?? 100)}"></label>
       <small id="priority-help">1–9999, lowest first. Older rules win ties.</small>
       <label class="check"><input name="enabled" type="checkbox" ${!rule || rule.enabled ? "checked" : ""}>Enable rule</label>
-      <small>Changes apply to mail reaching this Worker. Cloudflare routing stays unchanged.</small>`,
-      (fields) => {
-        const kind = fields.get("kind")
-        return changeRule(rule ? "PUT" : "POST", {
-          ...(rule && { id: rule.id }),
-          domain: zone,
-          kind,
-          pattern: kind === "catchall" ? "*" : fields.get("pattern").trim(),
-          priority: kind === "catchall" ? 9999 : Number(fields.get("priority")),
-          target: fields.get("target"),
-          enabled: fields.has("enabled"),
-        })
-      },
+      <small>Changes apply to mail reaching this Worker. Cloudflare routing stays unchanged.</small>
+      <details class="worker-details">
+        <summary>Test before saving</summary>
+        <div class="rule-preview">
+          <label>Recipient on ${esc(zone)}<input name="recipient" placeholder="orders-52" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" enterkeyhint="go"></label>
+          <button type="button">Test draft</button>
+          <output aria-live="polite"></output>
+        </div>
+        <small>No email is sent. This checks only mail reaching OwnMX.</small>
+      </details>`,
+      (fields) => changeRule(rule ? "PUT" : "POST", draft(fields)),
       rule ? "Save changes" : "Create rule",
     )
     const kind = $('dialog [name="kind"]')
@@ -103,55 +112,64 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
     }
     kind.addEventListener("change", showFields)
     showFields()
+    previewRule($("dialog .rule-preview"), draft)
   }
 
-  function previewRule(form) {
-    const zone = domain
-    const output = form.querySelector("output")
-    const input = form.querySelector("input")
-    const button = form.querySelector("button")
+  function previewRule(panel, draft) {
+    const form = panel.closest("form")
+    const output = panel.querySelector("output")
+    const input = panel.querySelector("input")
+    const button = panel.querySelector("button")
     let version = 0
-    input.addEventListener("input", () => {
+    form.addEventListener("input", () => {
       version++
       output.textContent = ""
       button.disabled = false
     })
-    form.addEventListener("submit", async (event) => {
+    async function check(event) {
       event.preventDefault()
-      const value = input.value.trim().toLowerCase()
-      const address = value.includes("@") ? value : value + "@" + zone
-      if (!value || !address.endsWith("@" + zone)) {
-        output.textContent = "Use an address on " + zone + "."
+      if (button.disabled || !form.reportValidity()) return
+      if (!input.value.trim()) {
+        output.textContent = "Enter a recipient on " + domain + "."
+        input.focus()
         return
       }
       const current = ++version
       button.disabled = true
-      output.textContent = "Checking saved rules…"
+      output.textContent = "Checking routing…"
       try {
-        const { match, pattern, target, enabled, blocked } = await api(
-          "resolve?" + new URLSearchParams({ address }),
-        )
-        if (current !== version) return
-        if (match === "dmarc") {
+        const address = aliasAddress(input.value, domain)
+        if (draft) {
+          const { before, after } = await api("rules/preview", "POST", {
+            address,
+            rule: draft(new FormData(form)),
+          })
+          if (current !== version) return
+          const now = ruleOutcome(before)
+          const next = ruleOutcome(after)
           output.textContent =
-            "Reserved for aggregate DMARC reports. This address does not forward mail."
-          return
+            now === next
+              ? "Same match for this recipient · " + now
+              : "Now · " + now + "\nWith draft · " + next
+        } else {
+          const result = await api("resolve?" + new URLSearchParams({ address }))
+          if (current === version) output.textContent = ruleOutcome(result)
         }
-        if (match === "none") {
-          output.textContent = "No match. This Worker would reject " + address + "."
-          return
-        }
-        const label = match === "exact" ? "Exact alias" : ruleKinds[match] + " " + pattern
-        const result = blocked
-          ? "Forwarding loop, would reject"
-          : enabled
-            ? "Would forward"
-            : "Paused, would reject"
-        output.textContent = label + " · " + target + " · " + result
       } catch (error) {
         if (current === version) output.textContent = error.message
       } finally {
         if (current === version) button.disabled = false
+      }
+    }
+    if (!draft) {
+      form.addEventListener("submit", check)
+      return
+    }
+    button.addEventListener("click", check)
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault()
+        button.click()
       }
     })
   }
@@ -199,7 +217,7 @@ export async function showRules(content, { api, state, domain, aliases, byAddres
     }
   </div>
   <h2>Preview routing</h2>
-  <form id="rule-preview" class="table">
+  <form id="rule-preview" class="table rule-preview">
     <label>Recipient on ${esc(domain)}<input name="recipient" placeholder="orders-52@${esc(domain)}" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
     <button>Preview</button>
     <output aria-live="polite"></output>

@@ -9,6 +9,8 @@ import { adminTarget } from "../scripts/admin.mjs"
 
 test("headless preview and DMARC reads use a single encoded argument and never delete", () => {
   const address = "box+tags@example.org"
+  assert.deepEqual(adminTarget("preview-rule", []), { method: "POST", path: "rules/preview" })
+  assert.equal(adminTarget("preview-rule", [address]), null)
   assert.deepEqual(adminTarget("preview-delete", [address]), {
     method: "GET",
     path: "resolve?preview=delete&address=box%2Btags%40example.org",

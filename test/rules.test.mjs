@@ -2,6 +2,9 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { rulesApi, resolveRecipient } from "../src/rules.ts"
 import { lookup } from "../src/core.ts"
+import { issueCli } from "../src/cloudflare-auth.ts"
+import worker from "../src/index.ts"
+import { configureCloudflare } from "./support/session.mjs"
 import { database } from "./support/sqlite.mjs"
 
 const domain = "example.org"
@@ -141,6 +144,101 @@ test("paused targets block fallthrough and deleting the target cascades only to 
     target: fallback.target,
     enabled: true,
   })
+})
+
+test("draft rules use the real priority and tie order without writing to the database", async (t) => {
+  const { api, add, resolve, env } = await setup(t)
+  const address = "sales-42@example.org"
+  await add(fallback)
+  const id = await add(wildcard)
+  const preview = async (rule) => {
+    const response = await api("rules/preview", "POST", { address, rule })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const changes = () => env.DB.prepare("SELECT total_changes() AS writes").first()
+  const before = await resolve(address)
+  const initial = await changes()
+  assert.deepEqual(await preview(regex), { before, after: before })
+  const first = { ...regex, priority: 2, target: "sales-paused@example.org" }
+  assert.deepEqual(await preview(first), {
+    before,
+    after: { match: "regex", pattern: regex.pattern, target: first.target, enabled: false },
+  })
+  assert.deepEqual(await changes(), initial)
+
+  await add(regex)
+  const saved = await changes()
+  const edit = { ...wildcard, id, target: first.target }
+  assert.deepEqual(await preview(edit), {
+    before,
+    after: { ...before, target: first.target, enabled: false },
+  })
+  const disabled = { ...edit, enabled: false }
+  const result = await preview(disabled)
+  assert.deepEqual(await changes(), saved)
+  assert.equal((await api("rules", "PUT", disabled)).status, 200)
+  assert.deepEqual(result, { before, after: await resolve(address) })
+})
+
+test("only authorized previews can check an exact alias or DMARC collector", async (t) => {
+  const { env } = await setup(t)
+  const origin = "https://admin.example.org"
+  configureCloudflare(env, origin)
+  env.SESSION_SECRET = crypto.randomUUID()
+  await env.DB.prepare("INSERT INTO dmarc_collectors VALUES ('example.org', 'sample')").run()
+  const authorization = "Bearer " + (await issueCli(env, Infinity)).token
+  const preview = (address, auth = authorization) =>
+    worker.fetch(
+      new Request(origin + "/api/rules/preview", {
+        method: "POST",
+        headers: { origin, "Content-Type": "application/json", authorization: auth },
+        body: JSON.stringify({ address, rule: fallback }),
+      }),
+      env,
+    )
+  assert.equal((await preview(target, "")).status, 401)
+  const paused = { match: "exact", enabled: false, target: "sales-paused@example.org" }
+  const collector = { match: "dmarc", enabled: true, target: null }
+  assert.deepEqual(await (await preview(paused.target)).json(), { before: paused, after: paused })
+  assert.deepEqual(await (await preview("dmarc-reports@example.org")).json(), {
+    before: collector,
+    after: collector,
+  })
+})
+
+test("rule previews reject invalid, conflicting and out-of-scope drafts", async (t) => {
+  const { api, add, list } = await setup(t)
+  await add(wildcard)
+  const id = await add(regex)
+  const rules = await list()
+  await Promise.all(
+    ["PUT", "DELETE", "GET"].map(async (method) => {
+      const body = method === "GET" ? undefined : { domain, id }
+      assert.equal((await api("rules/preview", method, body)).status, 405)
+    }),
+  )
+  const cases = [
+    [400, { ...fallback, id: null }],
+    [400, { ...fallback, id: String(id) }],
+    [400, { ...fallback, extra: true }],
+    [400, { ...fallback, priority: 0 }],
+    [400, { ...regex, pattern: "(?=bad)" }],
+    [400, { ...fallback, target: "box@example.net" }],
+    [400, fallback, "box@example.net"],
+    [400, fallback, "box@outside.example"],
+    [404, { ...fallback, target: "absent@example.org" }],
+    [404, { ...fallback, id: 999 }],
+    [409, { ...wildcard, pattern: "SALES-*" }],
+    [409, { ...wildcard, id }],
+  ]
+  await Promise.all(
+    cases.map(async ([status, rule, address = target]) => {
+      const response = await api("rules/preview", "POST", { address, rule })
+      assert.equal(response.status, status, JSON.stringify({ address, rule }))
+    }),
+  )
+  assert.deepEqual(await list(), rules)
 })
 
 test("deletion preview excludes cascaded rules and predicts the real fallback without changing mail", async (t) => {
@@ -293,6 +391,9 @@ test("the 50-pattern limit is atomic and independent per domain", async (t) => {
   assert.equal(responses.filter((r) => r.status === 409).length, 1)
   const rules = await list()
   assert.equal(rules.length, 50)
+  const preview = (rule) => api("rules/preview", "POST", { address: "a1@example.org", rule })
+  assert.equal((await preview(wildcard)).status, 409)
+  assert.equal((await preview({ ...rules[0], priority: 9999 })).status, 200)
   assert.equal((await api("rules", "PUT", { ...rules[0], priority: 9999 })).status, 200)
   await add({ ...wildcard, domain: "example.net", target: "box@example.net" })
 })

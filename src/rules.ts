@@ -32,12 +32,16 @@ async function list(env: Env, domain: string) {
 
 // A paused exact recipient or target is still a match. Never redirect its mail
 // to a less specific rule. Only inbound delivery and the preview use this path.
-export async function resolveRecipient(env: Env, address: string): Promise<Resolution> {
+export async function resolveRecipient(
+  env: Env,
+  address: string,
+  saved?: Rule[],
+): Promise<Resolution> {
   if (!managed(env, address)) return { match: "none", alias: null }
   const alias = await lookup(env, address)
   if (alias) return { match: "exact", alias }
   const at = address.indexOf("@")
-  const rules = await list(env, address.slice(at + 1).toLowerCase())
+  const rules = saved ?? (await list(env, address.slice(at + 1).toLowerCase()))
   return matchRules(env, address.slice(0, at), rules)
 }
 
@@ -48,10 +52,10 @@ async function matchRules(env: Env, local: string, rules: Rule[]): Promise<Resol
     : { match: "none", alias: null }
 }
 
-export async function previewRecipient(env: Env, address: string) {
+export async function previewRecipient(env: Env, address: string, saved?: Rule[]) {
   if (await collector(env, address))
     return { match: "dmarc", target: null, enabled: true, blocked: undefined }
-  return summary(env, await resolveRecipient(env, address))
+  return summary(env, await resolveRecipient(env, address, saved))
 }
 
 function summary(env: Env, { match, pattern, alias }: Resolution) {
@@ -63,6 +67,44 @@ function summary(env: Env, { match, pattern, alias }: Resolution) {
     target: alias?.address ?? null,
     enabled: !!alias?.enabled,
   }
+}
+
+function ruleConflict() {
+  return error("Check for a duplicate pattern or the 50-rule limit for this domain.", 409)
+}
+
+async function rulePreview(
+  env: Env,
+  address: string,
+  draft: Omit<Rule, "id">,
+  id: number | undefined,
+) {
+  const { domain, kind, pattern, target } = draft
+  const [alias, saved] = await Promise.all([lookup(env, target), list(env, domain)])
+  if (!alias) return error("Target alias not found.", 404)
+  const proposed = saved.filter((r) => r.id !== id)
+  if (id !== undefined && proposed.length === saved.length) return error("Rule not found.", 404)
+  if (
+    proposed.length >= 50 ||
+    proposed.some((r) => r.kind === kind && r.pattern.toLowerCase() === pattern.toLowerCase())
+  )
+    return ruleConflict()
+
+  const before = await previewRecipient(env, address, saved)
+  if (before.match === "exact" || before.match === "dmarc") return json({ before, after: before })
+  // Match list() ordering. A new rule loses ties, an edit keeps its original ID.
+  proposed.push({ ...draft, id: id ?? Number.MAX_SAFE_INTEGER })
+  proposed.sort(
+    (a, b) =>
+      Number(a.kind === "catchall") - Number(b.kind === "catchall") ||
+      a.priority - b.priority ||
+      a.id - b.id,
+  )
+  const after = summary(
+    env,
+    await matchRules(env, address.slice(0, address.indexOf("@")), proposed),
+  )
+  return json({ before, after })
 }
 
 async function deletionPreview(env: Env, address: string) {
@@ -157,7 +199,9 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
     return json(await previewRecipient(env, address))
   }
   const exporting = pathname === "/api/routes"
-  if (!exporting && pathname !== "/api/rules") return error("Not found.", 404)
+  const preview = pathname === "/api/rules/preview"
+  if (!exporting && !preview && pathname !== "/api/rules") return error("Not found.", 404)
+  if (preview && method !== "POST") return error("Use POST.", 405)
   if (exporting && method !== "GET") return error("Use GET.", 405)
   if (method === "GET") {
     const domain = searchParams.get("domain")?.toLowerCase()
@@ -183,14 +227,17 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
     request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
   )
     return error("JSON required.", 415)
-  const { value: input, status } = await readJson(request, 4096)
+  const { value: body, status } = await readJson(request, 4096)
   if (status === 413) return error("Invalid or oversized request.", 413)
   if (status === 400) return error("Invalid JSON.")
+  if (!isObject(body)) return error("Select a domain.")
+  const input = preview ? body.rule : body
   if (!isObject(input) || typeof input.domain !== "string") return error("Select a domain.")
   const domain = input.domain.toLowerCase()
   if (!domains(env).includes(domain)) return error("Select a managed domain.")
   const { id, kind, pattern, priority, enabled } = input
-  if (method !== "POST" && (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1))
+  const editing = method !== "POST" || (preview && Object.hasOwn(input, "id"))
+  if (editing && (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1))
     return error("Provide a valid rule ID.")
   if (method === "DELETE") {
     if (Object.keys(input).length !== 2) return error("Only domain and id are required.")
@@ -200,7 +247,7 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
     return result.meta.changes ? json({}) : error("Rule not found.", 404)
   }
   if (
-    Object.keys(input).length !== (method === "POST" ? 6 : 7) ||
+    Object.keys(input).length !== (editing ? 7 : 6) ||
     (kind !== "wildcard" && kind !== "regex" && kind !== "catchall") ||
     typeof pattern !== "string" ||
     !compilePattern(kind, pattern)
@@ -221,6 +268,22 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
   )
     return error("Choose an alias on the same domain.")
   const target = input.target.toLowerCase()
+  if (preview) {
+    const { address } = body
+    if (
+      Object.keys(body).length !== 2 ||
+      typeof address !== "string" ||
+      !managed(env, address) ||
+      !address.toLowerCase().endsWith("@" + domain)
+    )
+      return error("Provide one recipient on the rule’s domain.")
+    return rulePreview(
+      env,
+      address.toLowerCase(),
+      { domain, kind, pattern, target, priority, enabled: Number(enabled) },
+      editing ? Number(id) : undefined,
+    )
+  }
   // Check the target and cap in the same statement as the write, including
   // when multiple admins submit changes concurrently.
   const statement =
@@ -240,5 +303,5 @@ export async function rulesApi(request: Request, env: Env): Promise<Response> {
   if (!(await lookup(env, target))) return error("Target alias not found.", 404)
   if (method === "PUT" && !(await list(env, domain)).some((r) => r.id === id))
     return error("Rule not found.", 404)
-  return error("Check for a duplicate pattern or the 50-rule limit for this domain.", 409)
+  return ruleConflict()
 }

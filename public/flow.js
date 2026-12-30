@@ -324,6 +324,24 @@ export function expiresSoon(alias, now = Date.now()) {
   return alias.enabled && remaining > 0 && remaining <= 7 * 86400000
 }
 
+export const ruleKinds = {
+  wildcard: "Wildcard",
+  regex: "Regular expression",
+  catchall: "Catch-all",
+}
+
+export function ruleOutcome({ match, pattern, target, enabled, blocked }) {
+  if (match === "dmarc") return "Reserved for DMARC reports. No forwarding."
+  if (match === "none") return "No match. Would reject."
+  const label = match === "exact" ? "Exact alias" : ruleKinds[match] + " " + pattern
+  const result = blocked
+    ? "Forwarding loop, would reject"
+    : enabled
+      ? "Would forward"
+      : "Paused or expired, would reject"
+  return label + " · " + target + " · " + result
+}
+
 export function ruleUsageLabel(alias) {
   const usage = alias?.ruleUsage
   if (!usage?.count) return ""

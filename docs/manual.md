@@ -70,7 +70,9 @@ The [email handler](https://developers.cloudflare.com/email-service/api/route-em
 
 ### Route multiple addresses
 
-In **Rules**, choose a domain, create a rule targeting an existing alias there and preview a recipient without sending mail. The target supplies the forwarding list. Patterns never authorize a sender. Up to 50 rules per domain are supported, including disabled rules.
+In **Rules**, choose a domain, then **New rule** or **Edit**. Pick an existing alias to supply the forwarding list. Open **Test before saving**, enter a name like `orders-52` and choose **Test draft**. Compare the current match with the proposed one. Try an exact alias too. The check sends no email and leaves your rules unchanged.
+
+Choose **Create rule** or **Save changes** to apply the draft. Patterns never authorize a sender. Up to 50 rules per domain are supported, including disabled rules.
 
 - Exact aliases win, even when paused. Pause an alias to block that specific address.
 - Wildcards and regular expressions match the **entire name before @**. Lower priority numbers run first (1–9999), then older rules. Disabled rules are skipped. A paused target rejects the match and stops evaluation.

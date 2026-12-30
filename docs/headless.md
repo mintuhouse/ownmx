@@ -212,7 +212,20 @@ Before changing an alias, check its `ruleUsage` in `ownmx_admin state`. For exam
 
 Run `node scripts/doctor.mjs example.com` to flag rules with a paused or expired target or a deadline within seven days. To review the patterns privately, run `ownmx_admin rules example.com`.
 
-For a domain with an existing target alias, use the following commands to create a rule and preview it. Preview sends no email and does not check Cloudflare routing or inbox verification.
+Try a rule against a single recipient before saving. The target alias must already exist.
+
+```sh
+ownmx_admin preview-rule <<'JSON'
+{
+  "address":"hello+orders@example.com",
+  "rule":{"domain":"example.com","kind":"wildcard","pattern":"hello+*","target":"hello@example.com","priority":100,"enabled":true}
+}
+JSON
+```
+
+`POST /api/rules/preview` returns `before` and `after` in the same format as `resolve`. Include the existing rule’s numeric `id` inside `rule` to preview an edit. If both matches are identical, check exact aliases, priority and whether the rule is enabled. The preview saves nothing and sends no email. It assumes mail reaches OwnMX.
+
+To apply the new rule and inspect the saved routing, run these commands separately.
 
 ```sh
 ownmx_admin create-rule <<'JSON'
